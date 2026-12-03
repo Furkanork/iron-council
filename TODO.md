@@ -136,6 +136,7 @@ Claude writes here when a task needs your decision. Answer under the question.
 - [x] Add 3 new campaigns
   - covered by task 3.7 (4 new campaigns).
 - [ ] Add 2–3 new council members
+  - Waiting on you: same decision as task 2.1 (question 1, which members). Answer there and 2.1 will cover this.
 - [x] Add a weekly summary page: oaths kept, streaks, bond changes
   - covered by task 3.6 (weekly review) and 3.1 (mood calendar).
 - [x] Test on a phone-sized screen and fix layout problems
