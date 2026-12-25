@@ -553,8 +553,15 @@
   // Which language is the message in? Returns "tr" or "en". English is the default: a message only counts as Turkish
   // when there is clear evidence (Turkish letters, or several very common Turkish words / endings).
   const TR_WORDS = new Set(("evet hayır tamam denedim devam olmadı yaramadı peki ve bir bu ben sen biz siz çok cok ama için icin değil degil var yok bana sana beni seni benim senin ne nasıl nasil neden niye kim ki da de mi mı mu mü daha en gibi kadar çünkü cunku şey sey her hiç hic hala hâlâ artık artik şimdi simdi yine bile ya hem ise sadece bütün butun bazen belki lazım lazim olarak olan oldu olmuş olmus oluyor yapıyorum yapiyorum yapamıyorum yapamiyorum istiyorum istemiyorum bilmiyorum biliyorum düşünüyorum dusunuyorum hissediyorum yoruldum yorgunum korkuyorum üzgünüm uzgunum mutsuzum kızgınım kizginim yalnızım yalnizim bıktım biktim başaramadım basaramadim başlayamıyorum baslayamiyorum çalışamıyorum calisamiyorum bende sende onun bunu şunu bunun şu o onu ona orada burada çalışmak calismak sınav sinav ders iş is aşk ask arkadaş arkadas aile para uyku merhaba selam teşekkürler tesekkurler sağ sag ol anlat hikaye hikaye nedir misin musun müsün sın değilim degilim değiliz yapmalıyım yapmaliyim gerek gerekiyor kendimi kendime kendim hayat hayatım hayatim").split(/\s+/));
+  // Short everyday Turkish words without special letters ("dedem vefat etti", "annem hasta", "ablam evleniyor")
+  for (const w of ("dedem ninem babam annem ablam abim abla abi kardeşim kardesim eşim esim kızım kizim oğlum oglum karım karim kocam sevgilim arkadaşım arkadasim hocam patronum " +
+    "anne baba dede nine teyze amca dayı dayi hala yenge kuzen kuzenim teyzem amcam dayım dayim " +
+    "etti ettim ettik ettiler oldum olduk öldü oldu geldi gitti aldım aldim yaptım yaptim kaldım kaldim bitti başladı basladi ayrıldık ayrildik küstük kustuk barıştık baristik " +
+    "hasta hastalandı hastalandi hastanede vefat kavga kavgası kavgasi evleniyor evlendi boşandı bosandi taşındı tasindi doğdu dogdu " +
+    "bugün bugun yarın yarin dün dun sabah akşam aksam gece hafta ay yıl yil sene okul okulda ders sınav sinav para aşk iş işim " +
+    "galiba sanırım sanirim herhalde abi kanka lan ya hocam efendim merhabalar selamlar iyiyim kötüyüm kotuyum").split(" ")) TR_WORDS.add(w);
   const TR_ENDINGS = /(?:\p{L}{2,})(?:ıyorum|iyorum|uyorum|üyorum|ıyor|iyor|uyor|üyor|mıyorum|miyorum|muyorum|müyorum|amıyorum|emiyorum|madım|medim|madım|dım|dim|dum|düm|tım|tim|tum|tüm|lar|ler|imiz|ımız|umuz|ümüz|nız|niz|ması|mesi|mak|mek|tan|ten|dan|den|yım|yim|yum|yüm|sız|siz|suz|süz|lık|lik|luk|lük|ım|im|um|üm|ız|ğım|ğim)$/u;
-  const EN_WORDS = new Set("the and is are was were i you he she it we they my your me to of in on for with that this not have has had do does did what how why who when where can could would should will just very so but if or be been am im i'm don't can't won't it's really too much about because feel feeling tired afraid angry help tell me".split(" "));
+  const EN_WORDS = new Set("the and is are was were i you he she it we they my your me to of in on for with that this not have has had do does did what how why who when where can could would should will just very so but if or be been am im i'm don't can't won't it's really too much about because feel feeling tired afraid angry help tell me her him his out up at an a get got go going all no yes like want know think need make time day there their them our us one some any never always out".split(" "));
   function detectLang(text) {
     const t = norm(text);
     if (!t) return "en";
@@ -787,7 +794,8 @@
     const topicPool = topic ? full(pickPool(char.topics[topic] || [], trg("topics", topic)).concat(tr.lines["topic:" + topic] || [])) : [];
     const principlePool = pickPool(char.principles, T && T.principles).concat(tr.beliefs || []);
     const generalPool = full(pickPool(char.counsel.general, trg("counsel", "general")).concat(tr.lines.general || []));
-    const P = (k) => pickPool(char[k], T && T[k]);
+    // Decorative pools (openers, soft or hard lines, bond greetings…): in a Turkish answer, no Turkish line means no line, never an English one.
+    const P = (k) => (T ? (T[k] || []) : char[k]);
 
     // 2) Build the answer: topic take first (it shows he understood), then feeling, then conviction.
     const parts = [];
@@ -808,7 +816,8 @@
     else if (chance(0.45)) add(P("openers"));
     // A line written for exactly this feeling + topic beats joining a feeling line and a topic line.
     const comboKey = mood !== "general" && topic ? mood + "+" + topic : null;
-    const comboPool = comboKey ? full(pickPool(char.combos[comboKey] || [], trg("combos", comboKey))) : [];
+    // A Turkish message uses a feeling+topic line only if it has a Turkish one (never an English line inside a Turkish answer).
+    const comboPool = comboKey ? full(T ? (trg("combos", comboKey) || []) : (char.combos[comboKey] || [])) : [];
     let usedCombo = false;
     if (comboPool.length && !grief && chance(0.85)) {
       usedCombo = true;

@@ -156,6 +156,51 @@
   }
   window.__quoteCard = (id, text) => quoteCard(byId(id), text); // used by the smoke test
 
+  // ---------- read aloud (the device's own voices; nothing is downloaded) ----------
+  const canSpeak = "speechSynthesis" in window && typeof window.SpeechSynthesisUtterance === "function";
+  // [pitch, rate] per member: a rough feel for each voice (the device decides the actual voice)
+  const VOICE = { mehmed: [0.9, 0.95], vlad: [0.7, 0.85], ataturk: [0.9, 0.95], atsiz: [0.85, 0.95], musashi: [0.8, 0.85], marcus: [0.85, 0.9], genghis: [0.7, 0.9], swordsman: [0.6, 0.85], bilge: [0.8, 0.9], rumi: [1.0, 0.8], timur: [0.7, 0.9], leonidas: [0.7, 0.95], hannibal: [0.8, 0.95], attila: [0.65, 0.9], joan: [1.2, 1.0], napoleon: [1.0, 1.1], nietzsche: [0.9, 0.92], tesla: [1.05, 1.05] };
+  const FEMALE_V = /female|woman|samantha|zira|karen|victoria|tessa|moira|fiona|susan|serena|yelda|filiz|seda|emel|aylin|jenny|aria|libby|sonia/i;
+  const MALE_V = /\bmale|daniel|david|alex|fred|george|ryan|guy|tolga|ahmet|cem|mark|james|thomas|arthur|oliver/i;
+  let speakingBtn = null;
+  if (canSpeak) { speechSynthesis.getVoices(); speechSynthesis.addEventListener && speechSynthesis.addEventListener("voiceschanged", () => speechSynthesis.getVoices()); }
+  function pickVoice(lang, female) {
+    const all = canSpeak ? speechSynthesis.getVoices() : [];
+    const mine = all.filter((v) => (v.lang || "").toLowerCase().replace("_", "-").startsWith(lang));
+    if (!mine.length) return null;
+    const want = female ? FEMALE_V : MALE_V, avoid = female ? MALE_V : FEMALE_V;
+    return mine.find((v) => want.test(v.name)) || mine.find((v) => !avoid.test(v.name)) || mine[0];
+  }
+  const listenLabel = (on) => (on ? "■ Stop" : "▶ Listen");
+  function stopSpeaking() {
+    if (!canSpeak) return;
+    speechSynthesis.cancel();
+    if (speakingBtn) { speakingBtn.textContent = speakingBtn.dataset.short ? "▶" : listenLabel(false); speakingBtn.setAttribute("aria-pressed", "false"); speakingBtn = null; }
+  }
+  function speakAloud(c, text, btn) {
+    if (!canSpeak) return toast("This browser can't read aloud.");
+    if (speakingBtn === btn) return stopSpeaking();
+    stopSpeaking();
+    const clean = String(text || "").replace(/[*_#>]/g, " ").replace(/\s+/g, " ").trim(); if (!clean) return;
+    const lang = E.detectLang(clean) === "tr" ? "tr" : "en";
+    const u = new SpeechSynthesisUtterance(clean);
+    u.lang = lang === "tr" ? "tr-TR" : "en-GB";
+    const v = pickVoice(lang, c && c.female); if (v) u.voice = v; else if (lang === "tr") toast("No Turkish voice on this device: it may sound odd.");
+    const [pitch, rate] = VOICE[c && c.id] || [1, 1];
+    u.pitch = pitch; u.rate = rate * (settings().speechRate || 1);
+    u.onend = u.onerror = () => { if (speakingBtn === btn) stopSpeaking(); };
+    speakingBtn = btn; btn.textContent = btn.dataset.short ? "■" : listenLabel(true); btn.setAttribute("aria-pressed", "true");
+    speechSynthesis.speak(u);
+  }
+  // A small ▶ next to a member's name; the text is the answer in the same block.
+  const listen = (c) => (canSpeak && c ? `<button class="listen" data-listen="${c.id}" data-short="1" aria-pressed="false" aria-label="Read aloud" title="Read aloud">▶</button>` : "");
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("[data-listen]"); if (!b) return;
+    const box = b.closest(".msg, .answer"); const t = box && (box.querySelector(".body") || box.querySelector("[id^='a-']"));
+    speakAloud(byId(b.dataset.listen), t ? t.textContent : "", b);
+  });
+  window.addEventListener("hashchange", stopSpeaking);
+
   // ---------- saved conversations ----------
   const SKEY = "ironcouncil.saved";
   const savedList = () => load(SKEY, []);
@@ -385,7 +430,7 @@
       if (m.role === "user") return `<div class="msg user">${esc(m.content)}</div>`;
       const tag = m.taught ? '<span class="tag">· taught</span>' : m.read ? `<span class="tag">· ${esc(m.read)}</span>` : "";
       const typed = m.q !== undefined && m.q !== E.MOOD_LABELS[m.mood];
-      const tools = !m.pending && !m.crisis && !m.memory && m.q !== undefined ?`<div class="tools"><button data-again="${i}">↻ Another answer</button><button data-keep="${i}">★ Keep as training</button><button data-pic="${i}">▣ Picture</button>${typed ? `<button data-fix="${i}">✎ Misread me</button>` : ""}</div>` : "";
+      const tools = !m.pending && !m.crisis && !m.memory && m.q !== undefined ?`<div class="tools"><button data-again="${i}">↻ Another answer</button><button data-keep="${i}">★ Keep as training</button><button data-pic="${i}">▣ Picture</button>${canSpeak ? `<button data-say="${i}" aria-pressed="false">▶ Listen</button>` : ""}${typed ? `<button data-fix="${i}">✎ Misread me</button>` : ""}</div>` : "";
       const opt = (v, label, cur) => `<option value="${v}"${v === (cur || "") ? " selected" : ""}>${esc(label)}</option>`;
       const fix = m.fixing ? `<div class="fix">
           <p>${g(c, "What did you mean? He will read it your way from now on.")}</p>
@@ -459,6 +504,7 @@
     document.getElementById("moods").onclick = (e) => { const m = e.target.dataset.m; if (m) ask("", m); };
     logEl.onclick = (e) => {
       const again = e.target.dataset.again, keep = e.target.dataset.keep, d = e.target.dataset;
+      if (d.say !== undefined) { const m = log[+d.say]; if (m && m.content) speakAloud(c, m.content, e.target); return; }
       if (d.pic !== undefined) { const m = log[+d.pic]; if (m && m.content) quoteCard(c, m.content, e.target); return; }
       if (d.fix !== undefined) { log.forEach((m, k) => (m.fixing = k === +d.fix && !m.fixing)); render(false); return; }
       if (d.fixcancel !== undefined) { log[+d.fixcancel].fixing = false; render(false); return; }
@@ -511,7 +557,7 @@
     };
     const ans = document.getElementById("ans"), cq = document.getElementById("cq"), cs = document.getElementById("cs");
     let busy = false, session = null; // session: { question, list, said: [{c, text}] }
-    const block = (c, tag, n) => `<div class="answer" style="--c:${c.color}"><h4>${esc(c.name)}${tag ? ` <span class="tag">${esc(tag)}</span>` : ""}</h4><div id="a-${n}" class="typing"></div></div>`;
+    const block = (c, tag, n) => `<div class="answer" style="--c:${c.color}"><h4>${esc(c.name)}${tag ? ` <span class="tag">${esc(tag)}</span>` : ""}${listen(c)}</h4><div id="a-${n}" class="typing"></div></div>`;
     async function speak(n, text, c) {
       const el = document.getElementById("a-" + n);
       if (document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) { el.textContent = text; el.classList.remove("typing"); return; }
@@ -742,7 +788,7 @@
     if (pendingPast) body = `<p class="ask">First tell ${esc(c.name)} whether you kept day ${pendingPast.day} (above).</p>`;
     else if (today && today.campaign === k.id) body = `<p class="ask">Day ${today.day} is sworn. ${today.status === "pending" ? "Mark it below when it's done." : "Come back tomorrow for day " + (today.day + 1) + "."}</p>`;
     else if (today) body = `<p class="ask">You already swore another oath today. Day ${n} waits for tomorrow.</p>`;
-    else body = `<div class="msg char"><span class="who">${esc(c.name)}</span><span class="body">${esc(day.word)}</span></div>
+    else body = `<div class="msg char"><span class="who">${esc(c.name)}${listen(c)}</span><span class="body">${esc(day.word)}</span></div>
       <p class="help">Today's task — change the wording if it doesn't fit your day, but keep it as hard:</p>
       <div class="field"><textarea id="campTask" maxlength="200">${esc(fillTask(k, day.task, a.focus))}</textarea></div>
       <button class="btn" id="campSwear">Swear day ${n}</button>`;
@@ -797,7 +843,7 @@
         <div class="entry" style="--c:${c.color}">
           <div class="entry-head"><span>${esc(new Date(e.at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</span><button data-jdel="${i}" title="Delete this entry">×</button></div>
           <div class="entry-text">${esc(e.text)}</div>
-          <div class="msg char"><span class="who">${esc(c.name)}</span><span class="body">${esc(e.reply)}</span></div>
+          <div class="msg char"><span class="who">${esc(c.name)}${listen(c)}</span><span class="body">${esc(e.reply)}</span></div>
         </div>`; }).join("") || `<div class="note">No entries yet. Write your first one above.</div>`}</div>`;
     const jt = document.getElementById("jText");
     document.getElementById("jWrite").onclick = () => {
@@ -836,7 +882,7 @@
           <div class="sigil big" style="--c:${c.color}">${window.emblem(c)}</div>
           <div><div class="kind">${esc(k.kind)} · 14 days · led by ${esc(c.name)}</div><h2 class="section-title">${esc(k.title)}</h2><p class="sub">${esc(k.about)}</p></div>
         </div>
-        <div class="msg char"><span class="who">${esc(c.name)}</span><span class="body">${esc(k.start)}</span></div>
+        <div class="msg char"><span class="who">${esc(c.name)}${listen(c)}</span><span class="body">${esc(k.start)}</span></div>
         <div class="panel"><div class="label">How a campaign works</div><ol class="rules">${CAMP_RULES.map((r) => `<li>${r}</li>`).join("")}</ol></div>
         <div class="panel"><div class="label">${esc(E.shortName(c))}'s rules for this campaign</div><ul class="rules">${(k.rules || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>
         ${k.focusQ ? `<div class="panel"><div class="label">Your focus</div><p class="help">${esc(k.focusQ)} The plan below fills it in for you.</p>
@@ -894,8 +940,8 @@
       todayHTML = `<div class="panel sworn" style="--c:${c.color}">
         <div class="label">Today · sworn before ${esc(c.name)}</div>
         <blockquote>“${esc(t.text)}”</blockquote>
-        <div class="msg char"><span class="who">${esc(c.name)}</span><span class="body">${esc(t.reply || "")}</span></div>
-        ${t.status === "kept" ? `<p class="done">Kept ✓</p>${t.verdict ? `<div class="msg char"><span class="who">${esc(c.name)}</span><span class="body">${esc(t.verdict)}</span></div>` : ""}` : `<div class="row"><button class="btn small" data-judge="${t.date}:kept">Done. I kept it.</button></div>`}
+        <div class="msg char"><span class="who">${esc(c.name)}${listen(c)}</span><span class="body">${esc(t.reply || "")}</span></div>
+        ${t.status === "kept" ? `<p class="done">Kept ✓</p>${t.verdict ? `<div class="msg char"><span class="who">${esc(c.name)}${listen(c)}</span><span class="body">${esc(t.verdict)}</span></div>` : ""}` : `<div class="row"><button class="btn small" data-judge="${t.date}:kept">Done. I kept it.</button></div>`}
       </div>`;
     } else {
       todayHTML = `<div class="panel">
@@ -943,7 +989,7 @@
       saveOaths(all);
       const finale = campaignJudged(o, status);
       viewOath();
-      const say = (who, text) => `<div class="msg char"><span class="who">${esc(who.name)}</span><span class="body">${esc(text)}</span></div>`;
+      const say = (who, text) => `<div class="msg char"><span class="who">${esc(who.name)}${listen(who)}</span><span class="body">${esc(text)}</span></div>`;
       if (date !== dayKey() || finale) document.getElementById("verdict").innerHTML = `<div class="panel" style="--c:${c.color}">${date !== dayKey() ? say(c, o.verdict) : ""}${finale ? say(c, finale) : ""}</div>`;
     });
     wireCampaign();
@@ -966,7 +1012,7 @@
           <button class="btn ghost small" id="dl">Download</button><button class="btn ghost small" id="del">Delete</button></div>
         <section class="chat" style="--c:${c0.color}"><div class="log saved-log">${s.messages.map((m) => {
           const c = C.find((x) => x.name === m.who);
-          return m.who === "You" ? `<div class="msg user">${esc(m.text)}</div>` : `<div class="msg char" style="--c:${c ? c.color : c0.color}"><span class="who">${esc(m.who)}</span><span class="body">${esc(m.text)}</span></div>`;
+          return m.who === "You" ? `<div class="msg user">${esc(m.text)}</div>` : `<div class="msg char" style="--c:${c ? c.color : c0.color}"><span class="who">${esc(m.who)}${listen(c)}</span><span class="body">${esc(m.text)}</span></div>`;
         }).join("")}</div></section>`;
       document.getElementById("dl").onclick = () => download(fileName(s), asText(s));
       document.getElementById("del").onclick = () => { if (!confirm("Delete this saved conversation? This can't be undone.")) return; store(SKEY, savedList().filter((x) => x.sid !== sid)); location.hash = "#/saved"; };
@@ -1099,6 +1145,8 @@
           <input type="checkbox" id="sCalm"${st.calm ? " checked" : ""}></label>
         <label class="set-row" for="sLang"><span><b>Answer language</b><small>Automatic follows the language you write in. Or make every answer English or Türkçe.</small></span>
           <select id="sLang">${opt("", "Automatic", st.lang)}${opt("en", "Always English", st.lang)}${opt("tr", "Always Türkçe", st.lang)}</select></label>
+        ${canSpeak ? `<label class="set-row" for="sRate"><span><b>Reading speed</b><small>For the ▶ Listen button, which uses your device's own voices.</small></span>
+          <select id="sRate">${opt("", "Normal", String(st.speechRate || ""))}${opt("0.8", "Slower", String(st.speechRate || ""))}${opt("1.2", "Faster", String(st.speechRate || ""))}</select></label>` : ""}
       </div>
       <div class="panel"><div class="label">Delete everything</div>
         <p class="help">${esc(backupSummary())} Deleting removes all chats, oaths, bonds, moods, journal, saved items, Forge training, Misread-me fixes and these settings from this browser. Download a backup first (Saved page) if you may want them back.</p>
@@ -1108,6 +1156,7 @@
     document.getElementById("sSize").onchange = (e) => save("size", e.target.value);
     document.getElementById("sCalm").onchange = (e) => save("calm", e.target.checked);
     document.getElementById("sLang").onchange = (e) => save("lang", e.target.value);
+    const sRate = document.getElementById("sRate"); if (sRate) sRate.onchange = (e) => { const o = settings(); if (e.target.value) o.speechRate = +e.target.value; else delete o.speechRate; store(SETKEY, o); };
     document.getElementById("sWipe").onclick = () => {
       if (!confirm("Delete ALL your data on this device? This cannot be undone.")) return;
       if (!confirm("Really delete everything: chats, oaths, journal, saved items, training?")) return;
@@ -1199,7 +1248,7 @@
         <div class="row"><button class="btn" id="wGo">Look back at my week</button></div></div>
       <div class="journal-list">${past.map((e) => { const c = byId(e.who) || C[0]; return `<div class="entry" style="--c:${c.color}">
         <div class="entry-head"><span>${esc(nice(e.from))} – ${esc(nice(e.to))}</span></div>
-        <div class="msg char"><span class="who">${esc(c.name)}</span><span class="body">${esc(e.text)}</span></div></div>`; }).join("")}</div>`;
+        <div class="msg char"><span class="who">${esc(c.name)}${listen(c)}</span><span class="body">${esc(e.text)}</span></div></div>`; }).join("")}</div>`;
     document.getElementById("wWho").onchange = (e) => localStorage.setItem("ironcouncil.weekly.who", e.target.value);
     document.getElementById("wGo").onclick = () => {
       const c = byId(document.getElementById("wWho").value);
