@@ -109,7 +109,7 @@
   const CRISIS_MESSAGE = "Stepping out of character for a moment: what you wrote sounds serious, and you deserve real support, not a quote. Please talk to someone today — a friend, family member, or a professional. In Türkiye call 112 (emergency); in the US call or text 988; in the UK and Ireland call Samaritans on 116 123; elsewhere, findahelpline.com lists free, confidential lines in your country. If you are in danger right now, call your local emergency number. You don't have to carry this alone.";
 
   // Pools a Turkish line set may hold (all optional).
-  const TR_LIST_POOLS = ["openers", "principles", "closers", "again", "pivots", "gentle", "hard", "heard", "bondWarm", "bondCold"];
+  const TR_LIST_POOLS = ["openers", "principles", "closers", "again", "pivots", "gentle", "hard", "heard", "bondWarm", "bondCold", "stories"];
   const TR_GROUP_POOLS = ["counsel", "topics", "about", "opinions", "intents", "askBack", "combos"];
 
   // ---------- merge the training pack into the dossiers ----------
@@ -737,8 +737,10 @@
 
     // A story from his life, when asked for one.
     if (!forcedMood && text && isStory(text) && char.stories.length) {
-      const s = pick(char.id, char.stories, []); saveRecent(char.id);
-      return { text: s, mood, topic: null, story: true };
+      // asked in Turkish: a Turkish story when he has one
+      const trStories = T && T.stories && T.stories.length ? T.stories : null;
+      const s = pick(char.id, trStories || char.stories, []); saveRecent(char.id);
+      return { text: s, mood, topic: null, story: true, lang: trStories ? "tr" : "en" };
     }
     const tr = getTraining(char.id);
     // The main lines of an answer should carry real content: skip one- or two-word fragments
@@ -839,7 +841,7 @@
     if (light && parts.length > 2) parts.length = 2;
     // Sometimes he ends with a question back to you instead of a closing line.
     const askKey = mood !== "general" ? mood : topic ? "general" : null;
-    const askPool = askKey && ctx.canAsk && !ctx.answered && pickPool(char.askBack[askKey] || [], trg("askBack", askKey));
+    const askPool = askKey && ctx.canAsk && !ctx.answered && (T ? (trg("askBack", askKey) || []) : (char.askBack[askKey] || []));
     let asked = null;
     if (askPool && askPool.length && chance(0.33)) { const qn = pick(char.id, askPool, parts); if (qn) { parts.push(qn); asked = askKey; } }
     if (!asked && !grief && !(light && parts.length >= 2)) add(hard ? P("hard") : P("closers")); // no battle-cry ending after a loss

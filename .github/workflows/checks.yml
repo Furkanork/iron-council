@@ -30,6 +30,8 @@ jobs:
         run: node tests/safety.js
       - name: Content checker (tests/content.js)
         run: node tests/content.js
+      - name: Turkish answers stay Turkish
+        run: node tests/tr-purity.js
       - name: Install Playwright
         run: npm install --no-save playwright@1.49.1 && npx playwright install --with-deps chromium
       - name: Smoke test (tests/smoke.js)

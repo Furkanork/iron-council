@@ -16,12 +16,14 @@ const MSGS = require("./cases-real-tr.js").map((x) => x[0]).concat([
   "sınavdan çok korkuyorum", "sınavdan kaldım", "işimden nefret ediyorum", "spora gitmeye üşeniyorum", "kimsem yok, arkadaşlarım beni aramıyor",
   "ne yapacağımı bilmiyorum", "kendime güvenmiyorum", "sevgilim beni terk etti", "babamla kavga ettim", "telefondan kafamı kaldıramıyorum",
 ]);
-const SAMPLES = +(process.env.SAMPLES || 4);
+const SAMPLES = +(process.env.SAMPLES || 8);
 let total = 0, leaks = 0; const per = {}, examples = [];
 for (const c of ctx.CHARACTERS) {
   per[c.id] = 0;
   for (const m of MSGS) for (let i = 0; i < SAMPLES; i++) {
-    const r = E.forgeReply(c, m, null, {}); if (r.crisis) continue;
+    // every situation in turn: plain, asks you back, gentle/hard tone, warm/cold bond, answering his question, heavy
+    const CTX = [{}, { canAsk: true }, { tone: "gentle" }, { tone: "hard" }, { bond: "trusted" }, { bond: "cold" }, { answered: true }, { canAsk: true, tone: "gentle" }];
+    const r = E.forgeReply(c, m, null, Object.assign({}, CTX[i % CTX.length])); if (r.crisis) continue;
     total++;
     const bad = r.text.split(/(?<=[.!?…])\s+/).filter(english);
     if (bad.length) { leaks++; per[c.id]++; if (examples.length < 400) examples.push(`${c.id} | ${m} | ${bad[0].slice(0, 110)}`); }
