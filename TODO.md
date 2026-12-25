@@ -1,7 +1,7 @@
 # The Iron Council — Full Upgrade Plan
 
 The plan for upgrading the whole site. Claude's cloud routine works through it top to bottom, one session at a time.
-Add your own tasks anywhere: `- [ ] what you want done`. Put the most important ones higher up.
+**New here? Read [START.md](START.md) first.** Add your own tasks anywhere: `- [ ] what you want done`. Put the most important ones higher up.
 Finished work goes to the `claude/auto-work` branch. **Nothing changes on the live site until you merge it into `main`.**
 
 ## How work continues between sessions (rules for Claude)
@@ -79,7 +79,7 @@ Effort per task: **S** = part of a session · **M** = about one session · **L**
   - New Mood page (#/mood, in the nav): month grid, colour per day = most frequent feeling, ✓/✗/• for oaths, streak + oaths kept, tap-a-day detail, monthly totals. Chat messages now log their feeling per day (old chats had no dates, so history starts today; Journal entries are used retroactively). Checked at 375px (no overflow), added to the smoke test.
 - [x] **3.2 Share an answer as a picture** (M). Turn any answer into a quote card image (member's colour, emblem, the words) to save or send from your phone. (2026-11-25)
   - ▣ Picture button in the chat answer tools: canvas card with colour wash, emblem, the answer (text size shrinks to fit), name/title, and a note that it is written in the spirit of the figure. Uses the Web Share API with a file where the phone supports it, otherwise downloads the PNG. Tested the download and looked at the image in Chromium; the share sheet itself could not be tested here. Chat only for now (not Council/Journal).
-- [ ] 🔒 **3.3 Read aloud** (S). A ▶ button that reads an answer aloud with the phone's built-in voice, so nothing extra is needed. **Do you want this?**
+- [ ] **3.3 Read aloud** (S). A ▶ button that reads an answer aloud with the phone's built-in voice, so nothing extra is needed. **Do you want this?**
 - [x] **3.4 Settings page** (M). Default tone, text size, reduce animations, language, and a "delete everything" button, all in one place. (2026-11-26)
   - New Settings page (#/settings, in the nav): default tone, text size (normal/large/extra large), reduce animations, answer language (auto/EN/TR; applies to chat, Council, Journal), delete everything (double confirm). Smoke test covers it (348 checks pass); run.js 357/363 unchanged. Language override isn't applied to canned UI text, that is 4.1.
 - [x] **3.5 Search** (S). Search your saved conversations and journal. (2026-11-26)
@@ -87,11 +87,11 @@ Effort per task: **S** = part of a session · **M** = about one session · **L**
 - [x] **3.6 Weekly review** (M). Once a week, a member you choose looks back at your week (feelings, oaths kept, journal) and answers it in their voice. (2026-11-26)
   - New Week page (#/weekly): seven-day stats + a review in the chosen member's voice built from his oath-kept/broken and feeling lines; reviews are saved and listed. Not a hard once-a-week lock: you can ask any time (the window is always the last 7 days). Smoke test covers it (360 checks). Reads a bit like stitched lines, as the engine does elsewhere; no week-specific lines per member yet.
 - [x] **3.7 Campaigns, more of them** (L). 4 more 14-day campaigns (e.g. Joan: courage, Tesla: deep work, Leonidas: endurance, Rumi: patience), and a progress view for each. (2026-11-26)
-  - js/campaigns-3.js: Joan's The Standard (courage), Tesla's The Quiet Laboratory (deep work), Leonidas's The Hot Gates (endurance), Rumi's The Patient Garden (patience), each with rules, focus question, 14 days and verdicts, written in the spirit of the figure. Every campaign page now shows a progress bar + kept/missed/to-go for the run in progress and a list of past runs. Smoke test: 372 checks pass; 12 campaign links expected.- [ ] 🔒 **3.8 Daily reminder** (M). A daily nudge to swear your oath. This only works reliably on Android with the app installed; on iPhone it's limited. **Do you want this?**
+  - js/campaigns-3.js: Joan's The Standard (courage), Tesla's The Quiet Laboratory (deep work), Leonidas's The Hot Gates (endurance), Rumi's The Patient Garden (patience), each with rules, focus question, 14 days and verdicts, written in the spirit of the figure. Every campaign page now shows a progress bar + kept/missed/to-go for the run in progress and a list of past runs. Smoke test: 372 checks pass; 12 campaign links expected.- [ ] **3.8 Daily reminder** (M). A daily nudge to swear your oath. This only works reliably on Android with the app installed; on iPhone it's limited. **Do you want this?**
 
 ## Phase 4 — Design, speed and polish
 
-- [ ] 🔒 **4.1 Whole interface in Turkish** (L). A TR/EN switch for every button, label and page text (not the characters' answers, which are Phase 1). **Do you want this?**
+- [ ] **4.1 Whole interface in Turkish** (L). A TR/EN switch for every button, label and page text (not the characters' answers, which are Phase 1). **Do you want this?**
 - [x] **4.2 Accessibility** (M). Works with the keyboard alone, clear focus outlines, labels for screen readers, enough contrast everywhere, and answers read correctly by screen readers. (2026-11-26)
   - Skip link, focus-visible outline, aria-live chat log, aria-pressed on toggle chips, aria-current in nav, page titles + focus on route change, names for all placeholder-only fields/selects, decorative emblems hidden from readers, lighter red for small text (contrast 3.8 → 5.6), prefers-reduced-motion. Smoke test now checks control names, titles, skip link and focus outline (495 checks pass). Not tested with a real screen reader (VoiceOver/TalkBack/NVDA); that is worth doing by hand.
 - [x] **4.3 Phone polish** (M). Go through every page on a small phone: tap sizes, spacing, the keyboard not covering the text box, iPhone notch and bottom bar. (2026-11-26)
@@ -120,8 +120,11 @@ Claude writes here when a task needs your decision. Answer under the question.
 
 1. **2.1** Which 6 new members?
 2. **3.3** Read-aloud button: yes or no?
+   - **Answer (2026-12-25): yes.**
 3. **3.8** Daily reminder (works mainly on Android): yes or no?
+   - **Answer (2026-12-25): yes.**
 4. **4.1** Whole interface in Turkish too: yes or no?
+   - **Answer (2026-12-25): yes.**
 
 ## Earlier task list (merged from the previous TODO; unticked ones are covered by the plan above)
 
@@ -180,3 +183,4 @@ Claude writes here when a task needs your decision. Answer under the question.
 - 2026-11-26 — 5.1 done: full test pass, tests/full.js in CI.
 - 2026-11-26 — 5.2 done: README screenshots and changelog. Remaining: 1.9 (unfinished), 2.2 (question 5), and the 🔒 tasks 2.1, 3.3, 3.8, 4.1.
 - 2026-11-26 — 1.9 still in progress: round 8 (blind set 8 = 49%, tuned to 78%); goal 75% on unseen wording not reached.
+- 2026-12-25 — START.md added (how to start a session, review and put work live). Owner answered yes to 3.3, 3.8 and 4.1; they are unlocked.
