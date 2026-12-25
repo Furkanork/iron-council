@@ -201,3 +201,4 @@ Claude writes here when a task needs your decision. Answer under the question.
 - 2026-12-25 — 3.8 done: daily reminder (Settings), with periodic background sync on installed Android; checked in tests/full.js.
 - 2026-12-25 — 4.1 done: the whole interface in Turkish (Settings → Interface language); tests/ui-tr.js in CI. New task 1.12 for content that is still English.
 - 2026-12-25 — 1.12 done: campaigns, bios, oath/memory/journal/debate/rival lines in Turkish; checked in tr-purity and ui-tr.
+- 2026-12-25 — Fix pass: clicked through every page (EN/TR, phone/desktop, no errors found); fixed the Turkish chat box hint staying English, Turkish words of the day, lowercase Turkish campaign tasks, the ▶ button dropping under long names in the Council, white native controls (dark color scheme), and a debate verdict repeating itself. Linted 6,696 answers and every stored line: clean.

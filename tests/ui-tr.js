@@ -63,7 +63,7 @@ const looksEnglish = (s) => { s = s.replace(/The Iron Council/g, ""); return /[a
       const out = [];
       const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n; (n = w.nextNode());) { const el = n.parentElement; if (!el || el.closest(NO) || !n.nodeValue.trim()) continue; if (el.closest("select") && !el.closest("option, optgroup")) continue; out.push(n.nodeValue.trim()); }
-      for (const el of document.querySelectorAll("[placeholder],[aria-label],[title],optgroup[label]")) { if (el.closest(NO)) continue; for (const a of ["placeholder", "aria-label", "title", "label"]) if (el.getAttribute(a)) out.push(el.getAttribute(a)); }
+      for (const el of document.querySelectorAll("[placeholder],[aria-label],[title],optgroup[label]")) { if (el.closest(NO.replace(", textarea", ""))) continue; for (const a of ["placeholder", "aria-label", "title", "label"]) if (el.getAttribute(a)) out.push(el.getAttribute(a)); }
       out.push(document.title);
       // content that has its own Turkish (task 1.12): campaigns and bios
       for (const el of document.querySelectorAll(".camp h4, .camp p, ul.rules li, .dt, .dw, .campaign .msg.char .body, h2.section-title.no-tr, p.sub.no-tr, p.bio")) out.push(el.textContent.trim());

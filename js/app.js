@@ -75,6 +75,7 @@
   // T("...") for text that never reaches the page as a node (toasts, confirm dialogs, file contents).
   const T = (s) => (isTR() && typeof s === "string" ? trText(s) : s);
   const NO_TR = ".body, .msg.user, .entry-text, blockquote, .sres span, .saved b, .mislist q, [id^='a-'], .no-tr, textarea, script, style";
+  const NO_TR_ATTR = NO_TR.replace(", textarea", ""); // a text box's own hint (placeholder) is interface text, what you type in it is not
   const HTML_TR = ["P", "LI", "SMALL", "SPAN", "DIV", "LABEL", "H2", "H3", "H4", "FOOTER"];
   const doneText = new WeakSet(), doneAttr = new WeakMap(); // never translate the same node twice ("Tu" → "Sa" → "Ct")
   const TR_ATTRS = ["placeholder", "aria-label", "title", "label"];
@@ -82,7 +83,7 @@
     if (!isTR() || !root) return;
     const text = (n) => { if (doneText.has(n)) return; doneText.add(n); const v = trText(n.nodeValue); if (v !== n.nodeValue) { n.nodeValue = v; doneText.add(n); } };
     if (root.nodeType === 3) { const el = root.parentElement; if (el && !el.closest(NO_TR)) text(root); return; }
-    if (root.nodeType !== 1 || root.closest(NO_TR)) return;
+    if (root.nodeType !== 1 || root.closest(NO_TR_ATTR)) return;
     // a sentence with <b>/<a> inside is swapped whole when its exact markup is in UI_TR.html
     if (UI.html) for (const el of [root, ...root.querySelectorAll(HTML_TR.join(","))]) {
       if (!HTML_TR.includes(el.tagName) || el.closest(NO_TR) || !el.firstElementChild) continue;
@@ -91,10 +92,10 @@
     }
     const els = [root, ...root.querySelectorAll("*")];
     for (const el of els) {
-      if (el.closest(NO_TR)) continue;
+      if (el.closest(NO_TR_ATTR)) continue;
       let seen = doneAttr.get(el); if (!seen) doneAttr.set(el, (seen = {}));
       for (const a of TR_ATTRS) if (el.hasAttribute(a)) { const v = el.getAttribute(a); if (seen[a] === v) continue; const t = trText(v); seen[a] = t; if (t !== v) el.setAttribute(a, t); }
-      for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) text(n);
+      if (!el.closest(NO_TR)) for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) text(n);
     }
   }
   const trObserver = new MutationObserver((list) => { if (!isTR()) return; for (const m of list) for (const n of m.addedNodes) translateTree(n); });
@@ -362,7 +363,8 @@
   // ---------- views ----------
   function oathOfDay() {
     const d = new Date(); const seed = d.getFullYear() * 400 + d.getMonth() * 32 + d.getDate();
-    const pool = []; C.forEach((c) => c.principles.forEach((p) => pool.push({ c, p })));
+    // (in Türkçe: his Turkish lines; a line of one or two words is too thin for the Hall)
+    const pool = []; C.forEach((c) => ((isTR() && c.tr && c.tr.principles && c.tr.principles.length ? c.tr.principles : c.principles)).filter((p) => p.split(/\s+/).length > 2).forEach((p) => pool.push({ c, p })));
     return pool[(seed * 7919) % pool.length];
   }
 
@@ -734,7 +736,9 @@
         }
         votes[sd]++;
         // a "do it" verdict ends with his call to action; a "not yet" with one of his cautious lines
-        body += sd === "pro" ? (TRD ? "Kararım: yap. " : "My verdict: do it. ") + E.say(c, "closers", null, null, L) : (TRD ? "Kararım: henüz değil. " : "My verdict: not yet. ") + E.say(c, "con", null, null, L);
+        // (his line may start with the verdict itself, "Not yet." / "Do it.": say it once)
+        const once = (line) => line.replace(/^(not yet|do it|henüz değil|yap)[.!]\s*/i, "");
+        body += sd === "pro" ? (TRD ? "Kararım: yap. " : "My verdict: do it. ") + once(E.say(c, "closers", null, null, L)) : (TRD ? "Kararım: henüz değil. " : "My verdict: not yet. ") + once(E.say(c, "con", null, null, L));
         await say(c, "verdict: " + (sd === "pro" ? "do it" : "not yet"), body.trim(), `[${T("verdict")}] `);
       }
       const total = votes.pro + votes.con;
@@ -834,7 +838,8 @@
     return t ? Object.assign({}, k, t, { days: k.days.map((d, i) => (t.days[i] ? { task: t.days[i][0], word: t.days[i][1] } : d)) }) : k;
   });
   // A task with {focus} filled in from what you told the leader when you began.
-  const fillTask = (k, text, focus) => text.replace(/\{focus\}/g, (focus && focus.trim()) || k.focusDefault || T("your work"));
+  // (a task can begin with {focus}: the sentence still starts with a capital, Turkish-aware: i → İ)
+  const fillTask = (k, text, focus) => { const t = text.replace(/\{focus\}/g, (focus && focus.trim()) || k.focusDefault || T("your work")); return t.charAt(0).toLocaleUpperCase(isTR() ? "tr" : "en") + t.slice(1); };
   const CAMP_RULES = [
     "Fourteen days, one task a day. Each day's task becomes that day's oath, sworn to the leader.",
     "On the Oath page press <b>Swear day N</b>, do the task, then mark it <b>kept</b> or <b>broken</b> — honestly. Nobody checks but you.",

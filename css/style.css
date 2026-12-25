@@ -442,3 +442,8 @@ main { padding-bottom: max(60px, calc(env(safe-area-inset-bottom) + 40px)); }
 .listen { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; width: 26px; height: 26px; margin-left: 8px; font-size: 11px; line-height: 1; cursor: pointer; vertical-align: middle; padding: 0; }
 .listen:hover, .listen[aria-pressed="true"] { color: var(--text); border-color: var(--c, var(--blood2)); }
 @media (pointer: coarse) { .listen { width: 44px; height: 44px; margin: -9px 0 -9px 8px; } }
+/* Council answer header: name, tag and ▶ on one line; ▶ sits at the right instead of dropping under a long name */
+.answer h4 { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 0; }
+.answer h4 .listen { margin-left: auto; flex: none; }
+/* native controls (time picker, checkboxes, select menus) drawn dark to match the page */
+:root { color-scheme: dark; }
