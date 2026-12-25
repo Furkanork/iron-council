@@ -29,6 +29,23 @@ for (const c of ctx.CHARACTERS) {
     if (bad.length) { leaks++; per[c.id]++; if (examples.length < 400) examples.push(`${c.id} | ${m} | ${bad[0].slice(0, 110)}`); }
   }
 }
+// His own lines in Turkish (task 1.12): oath, memory, journal, bond, debate sides, agree/disagree, rivals, debate topic lines.
+// Every line of every pool must read as Turkish and keep the same {placeholders} as the English line.
+let ownBad = 0;
+const POOLS = ["recall", "goalAsk", "oathTake", "oathKept", "oathBroken", "agree", "disagree", "bondUp", "pro", "con", "journal"];
+const ph = (x) => (x.match(/\{\w+\}/g) || []).sort().join();
+for (const c of ctx.CHARACTERS) {
+  for (const k of POOLS) {
+    const en = c[k] || [], tr = c.tr[k] || [];
+    if (en.length && tr.length < en.length) { ownBad++; examples.push(`${c.id} | ${k}: ${tr.length} Turkish lines for ${en.length} English`); }
+    tr.forEach((l, i) => { if (l.split(/(?<=[.!?…])\s+/).some(english)) { ownBad++; examples.push(`${c.id} | ${k} | ${l.slice(0, 110)}`); } if (en[i] && ph(en[i]) !== ph(l)) { ownBad++; examples.push(`${c.id} | ${k} ${i}: placeholders ${ph(l)} vs ${ph(en[i])}`); } });
+  }
+  for (const o of Object.keys(c.rivals || {})) if (!((c.tr.rivals || {})[o] || []).length) { ownBad++; examples.push(`${c.id} | no Turkish rival lines for ${o}`); }
+  for (const o of ctx.CHARACTERS) if (o !== c) for (let i = 0; i < 3; i++) { const r = E.rebut(c, o, "tr").text; if (r.split(/(?<=[.!?…])\s+/).some(english)) { ownBad++; examples.push(`${c.id} → ${o.id} | ${r.slice(0, 110)}`); } }
+  for (const q of ["İşimi bırakıp kendi işimi kurmalı mıyım?", "Üniversiteyi bırakmalı mıyım?", "Ona açılmalı mıyım?"]) { const l = E.topicLine(c, q, "tr"); if (l.split(/(?<=[.!?…])\s+/).some(english)) { ownBad++; examples.push(`${c.id} | debate | ${l.slice(0, 110)}`); } }
+}
+console.log(`His own lines in Turkish (oaths, memory, journal, debate, rivals): ${ownBad} problem(s)`);
+if (ownBad) process.exitCode = 1;
 Object.keys(store).forEach((k) => delete store[k]);
 const pct = (100 * leaks / total).toFixed(1);
 console.log(`Turkish replies with an English sentence: ${leaks}/${total} (${pct}%)`);

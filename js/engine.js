@@ -109,8 +109,9 @@
   const CRISIS_MESSAGE = "Stepping out of character for a moment: what you wrote sounds serious, and you deserve real support, not a quote. Please talk to someone today — a friend, family member, or a professional. In Türkiye call 112 (emergency); in the US call or text 988; in the UK and Ireland call Samaritans on 116 123; elsewhere, findahelpline.com lists free, confidential lines in your country. If you are in danger right now, call your local emergency number. You don't have to carry this alone.";
 
   // Pools a Turkish line set may hold (all optional).
-  const TR_LIST_POOLS = ["openers", "principles", "closers", "again", "pivots", "gentle", "hard", "heard", "bondWarm", "bondCold", "stories"];
-  const TR_GROUP_POOLS = ["counsel", "topics", "about", "opinions", "intents", "askBack", "combos"];
+  const TR_LIST_POOLS = ["openers", "principles", "closers", "again", "pivots", "gentle", "hard", "heard", "bondWarm", "bondCold", "stories",
+    "recall", "goalAsk", "oathTake", "oathKept", "oathBroken", "agree", "disagree", "bondUp", "pro", "con", "journal"]; // (task 1.12: js/tr4-<id>.js)
+  const TR_GROUP_POOLS = ["counsel", "topics", "about", "opinions", "intents", "askBack", "combos", "rivals"];
 
   // ---------- merge the training pack into the dossiers ----------
   const PACK = window.TRAINING_PACK || {};
@@ -853,37 +854,41 @@
   const SHORT = { ataturk: "Atatürk", atsiz: "Atsız", musashi: "Musashi", swordsman: "the Swordsman", nietzsche: "Nietzsche", rumi: "Rumi", tesla: "Tesla", genghis: "Genghis", hannibal: "Hannibal", napoleon: "Napoleon", bilge: "Bilge" };
   const shortName = (c) => SHORT[c.id] || c.name.split(" ")[0];
   // One line from a named pool, with {placeholders} filled in. Returns "" if the pool is empty.
-  function say(char, key, vars, pool) {
-    const l = pick(char.id, pool || char[key] || [], []); saveRecent(char.id);
+  // lang "tr": his Turkish lines for that key (char.tr[key], from js/tr4-<id>.js) when he has them
+  const trPool = (char, key) => (char.tr && char.tr[key] && char.tr[key].length ? char.tr[key] : null);
+  function say(char, key, vars, pool, lang) {
+    const l = pick(char.id, pool || (lang === "tr" && key && trPool(char, key)) || char[key] || [], []); saveRecent(char.id);
     if (!l) return "";
     const s = l.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null ? vars[k] : m));
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
   // A council member reacting to someone who spoke before him.
-  function react(char, other) {
+  const rivalLines = (char, other, lang) => (lang === "tr" ? ((char.tr && char.tr.rivals) || {})[other.id] : char.rivals[other.id]);
+  function react(char, other, lang) {
     // Members with real history between them speak to that history.
-    const riv = char.rivals[other.id];
+    const riv = rivalLines(char, other, lang);
     if (riv && riv.length && chance(0.85)) return { text: say(char, null, null, riv), agree: false, rival: true };
     const same = TEMPER[char.id] === TEMPER[other.id];
     const agree = same ? chance(0.7) : chance(0.35);
     const short = shortName(other);
     // (his stored opinion of the other is not added here: it can contradict an "I agree")
-    return { text: say(char, agree ? "agree" : "disagree", { name: short }), agree };
+    return { text: say(char, agree ? "agree" : "disagree", { name: short }, null, lang), agree };
   }
   // A short reply in his voice to a line someone else said (council round two).
-  function rebut(char, other) {
-    const r = react(char, other);
+  function rebut(char, other, lang) {
+    const r = react(char, other, lang);
     if (r.rival) return r; // a rival line already says enough
-    const p = pick(char.id, full3(char.principles), [r.text]); saveRecent(char.id);
+    const p = pick(char.id, full3((lang === "tr" && trPool(char, "principles")) || char.principles), [r.text]); saveRecent(char.id);
     return { text: [r.text, p].filter(Boolean).join(" "), agree: r.agree };
   }
   // One line that speaks to the subject of a question (its topic, else its feeling, else a conviction).
-  function topicLine(char, text) {
+  function topicLine(char, text, lang) {
     // "Should I…" is always a decision; look past that to what the decision is about (university, job, love…).
     let topic = detectTopic(text);
     if (topic === "decision") topic = best(norm(text).replace(EXCLAIM, " "), TOPIC_WORDS, TOPICS.filter((t) => t !== "decision" && t !== "time"));
     const mood = detectMood(text);
-    const pool = (topic && char.topics[topic]) || (mood !== "general" && char.counsel[mood]) || char.principles;
+    const src = lang === "tr" && char.tr ? { topics: char.tr.topics || {}, counsel: char.tr.counsel || {}, principles: trPool(char, "principles") || char.principles } : char;
+    const pool = (topic && src.topics[topic] && src.topics[topic].length && src.topics[topic]) || (mood !== "general" && src.counsel[mood] && src.counsel[mood].length && src.counsel[mood]) || src.principles;
     const l = pick(char.id, full3(pool), []); saveRecent(char.id);
     return l || "";
   }
@@ -892,6 +897,6 @@
 
   window.Engine = {
     MOODS, TOPICS, MOOD_LABELS, TOPIC_LABELS, ABOUT_KEYS, ABOUT_LABELS, detectMood, detectTopic, detectIntent, detectAbout, describe, norm, isCrisis, CRISIS_MESSAGE, CRISIS_MESSAGE_TR, MOOD_SHORT_NAMES: MOOD_SHORT, crisisMessage, detectLang, detectFollowup, detectIntensity,
-    forgeReply, misreads, addMisread, clearMisreads, getTraining, saveTraining, exportAll, importAll, say, react, rebut, shortName, isStory, topicLine, temper
+    forgeReply, misreads, addMisread, clearMisreads, getTraining, saveTraining, exportAll, importAll, say, react, rebut, rivalLines, shortName, isStory, topicLine, temper
   };
 })();

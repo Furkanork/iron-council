@@ -59,12 +59,14 @@ const looksEnglish = (s) => { s = s.replace(/The Iron Council/g, ""); return /[a
     }
     if (hash === "#/search") { await page.fill("#sq", extra); await page.waitForTimeout(500); }
     const items = await page.evaluate(() => {
-      const NO = ".body, .msg.user, .entry-text, blockquote, .sres span, .saved b, .mislist q, [id^='a-'], .no-tr, textarea, script, style, .quote q, .quote small, .dt, .dw, .days";
+      const NO = ".body, .msg.user, .entry-text, blockquote, .sres span, .saved b, .mislist q, [id^='a-'], .no-tr, textarea, script, style, .quote q, .quote small";
       const out = [];
       const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n; (n = w.nextNode());) { const el = n.parentElement; if (!el || el.closest(NO) || !n.nodeValue.trim()) continue; if (el.closest("select") && !el.closest("option, optgroup")) continue; out.push(n.nodeValue.trim()); }
       for (const el of document.querySelectorAll("[placeholder],[aria-label],[title],optgroup[label]")) { if (el.closest(NO)) continue; for (const a of ["placeholder", "aria-label", "title", "label"]) if (el.getAttribute(a)) out.push(el.getAttribute(a)); }
-      if (!location.hash.startsWith("#/campaign/")) out.push(document.title); // (a campaign's title is content: task 1.12)
+      out.push(document.title);
+      // content that has its own Turkish (task 1.12): campaigns and bios
+      for (const el of document.querySelectorAll(".camp h4, .camp p, ul.rules li, .dt, .dw, .campaign .msg.char .body, h2.section-title.no-tr, p.sub.no-tr, p.bio")) out.push(el.textContent.trim());
       return out;
     });
     for (const s of items) if (!found.has(s)) found.set(s, r);
@@ -87,6 +89,20 @@ const looksEnglish = (s) => { s = s.replace(/The Iron Council/g, ""); return /[a
     await page.click("#saveChat"); await page.waitForTimeout(400);
     const toast = (await page.locator(".toast").last().textContent().catch(() => "")).trim();
     if (!/kaydedildi/i.test(toast)) acts.push("toast not in Turkish: " + toast);
+    // a Turkish debate: every opening, answer and verdict in Turkish
+    await page.evaluate(() => localStorage.setItem("ironcouncil.councilMode", "debate"));
+    await page.goto(BASE + "#/council"); await page.waitForTimeout(300);
+    await page.fill("#cq", "İşimi bırakıp kendi işimi kurmalı mıyım?"); await page.click("#cs"); await page.waitForTimeout(9000);
+    const EN_SENT = (x) => { const w = x.split(/\s+/).filter(Boolean); const h = (x.match(/\b(the|and|you|your|is|are|was|not|what|with|this|that|have|for|it|of|to|do|be|will|can|my|i)\b/gi) || []).length; return w.length >= 3 && h >= 2 && h / w.length >= 0.2 && !tr.test(x); };
+    const debateEn = await page.$$eval("#ans [id^=a-], #ans .tally p", (els) => els.map((e) => e.textContent.trim()));
+    for (const b of debateEn) for (const sent of b.split(/(?<=[.!?…])\s+/)) if (EN_SENT(sent)) acts.push("debate answer in English: " + sent.slice(0, 80));
+    if (debateEn.length < 4) acts.push("debate gave " + debateEn.length + " answers");
+    // swear an oath in Turkish: his reply is Turkish
+    await page.goto(BASE + "#/oath"); await page.waitForTimeout(300);
+    const free = await page.$("#oText");
+    if (free) { await page.fill("#oText", "iki saat telefonsuz kimya çalışacağım"); await page.click("#swear"); await page.waitForTimeout(500);
+      const oathReply = await page.$$eval(".msg.char .body", (els) => els.map((e) => e.textContent.trim()).join(" "));
+      if (!tr.test(oathReply) || oathReply.split(/(?<=[.!?…])\s+/).some(EN_SENT)) acts.push("oath reply not Turkish: " + oathReply.slice(0, 80)); }
     await page.goto(BASE + "#/settings"); await page.waitForTimeout(300);
     if ((await page.getAttribute("html", "lang")) !== "tr") acts.push("<html lang> is not tr");
     await ctx.close();

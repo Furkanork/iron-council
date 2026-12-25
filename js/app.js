@@ -107,6 +107,9 @@
   const forcedLang = () => { const l = settings().lang; return l === "en" || l === "tr" ? l : undefined; };
   // a feeling chip (no words typed) is answered in the interface language unless an answer language is set
   const langFor = (text) => forcedLang() || (!String(text || "").trim() && isTR() ? "tr" : undefined);
+  // the language he answers your text in (for his own lines: oaths, memory, journal, debate)
+  const textLang = (text) => forcedLang() || (String(text || "").trim() ? E.detectLang(text) : isTR() ? "tr" : "en");
+  const outLang = () => forcedLang() || (isTR() ? "tr" : "en");
   const moodLabel = (m) => (m && E.MOOD_LABELS[m] ? T(E.MOOD_LABELS[m]) : undefined);
   applySettings();
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast(T("Browser storage is full.")); } };
@@ -429,9 +432,10 @@
       const lastTopic = (log.filter((m) => m.role === "char" && m.topic).pop() || {}).topic;
       const due = unjudged().find((o) => o.id === id);
       let line = "";
-      if (due) line = `On ${prettyDay(due.date)} you swore before me: “${due.text}”. Did you keep it? Answer me on the Oath page.`;
-      else if (lastTopic && (!p.goal || chance(0.5))) line = E.say(c, "recall", { topic: E.TOPIC_LABELS[lastTopic] });
-      else if (p.goal) line = E.say(c, "goalAsk", { goal: p.goal });
+      const L = outLang(), tl = (k) => (L === "tr" ? (UI.words[k] || k) : k);
+      if (due) line = L === "tr" ? `${prettyDay(due.date)} günü önümde yemin ettin: “${due.text}”. Tuttun mu? Bana Yemin sayfasında cevap ver.` : `On ${prettyDay(due.date)} you swore before me: “${due.text}”. Did you keep it? Answer me on the Oath page.`;
+      else if (lastTopic && (!p.goal || chance(0.5))) line = E.say(c, "recall", { topic: tl(E.TOPIC_LABELS[lastTopic]) }, null, L);
+      else if (p.goal) line = E.say(c, "goalAsk", { goal: p.goal }, null, L);
       if (line && p.name && chance(0.5)) line = p.name + ". " + line;
       if (line) { log.push({ role: "char", content: line, read: "remembers", memory: true }); persist(); }
     }
@@ -441,7 +445,7 @@
       const b = bond(id), lv = bondLevel(b.score), order = ["cold", "stranger", "respect", "trusted"];
       if (lv !== b.shown) {
         const up = order.indexOf(lv) > order.indexOf(b.shown);
-        const line = up && lv !== "stranger" ? E.say(c, "bondUp") : lv === "cold" ? E.say(c, "bondCold") : "";
+        const line = up && lv !== "stranger" ? E.say(c, "bondUp", null, null, outLang()) : lv === "cold" ? E.say(c, "bondCold", null, null, outLang()) : "";
         if (line) { log.push({ role: "char", content: line, read: up ? (lv === "trusted" ? g(c, "trusts you now") : g(c, "respects you now")) : g(c, "has grown cold toward you"), memory: true }); persist(); }
         b.shown = lv; store(BKEY(id), b);
       }
@@ -458,7 +462,7 @@
           ${bondHTML(c)}
           <button class="btn ghost small toggle-more" id="moreBtn">${g(c, "About him")}</button>
           <div class="dossier-more">
-          <p class="no-tr bio">${esc(c.bio)}</p>
+          <p class="no-tr bio">${esc((isTR() && (window.BIOS_TR || {})[c.id]) || c.bio)}</p>
           <h4>Words</h4>
           ${quotesHTML(c)}
           <div class="links">
@@ -533,7 +537,7 @@
       else if (profile().name && chance(0.18)) prefix = profile().name + ".";
       if (learned.goal && !E.isCrisis(text)) {
         // He answers about the goal you just named, in his voice.
-        Object.assign(slot, { content: (prefix ? prefix + " " : "") + E.say(c, "goalAsk", { goal: learned.goal }), pending: false, memory: true, read: "remembers your goal" });
+        Object.assign(slot, { content: (prefix ? prefix + " " : "") + E.say(c, "goalAsk", { goal: learned.goal }, null, textLang(text)), pending: false, memory: true, read: "remembers your goal" });
         render(); persist(); setBusy(false); return;
       }
       // Bond: coming back on a new day counts.
@@ -634,7 +638,7 @@
     function wireTools() {
       const qa = (sel) => ans.querySelector(sel) || {}; // the view may already be gone (you left while they were answering)
       qa("#argue").onclick = argue;
-      const msgs = () => [{ who: "You", text: session.question }].concat(session.said.map((s) => ({ who: s.c.name, text: s.text })));
+      const msgs = () => [{ who: T("You"), text: session.question }].concat(session.said.map((s) => ({ who: s.c.name, text: s.text })));
       qa("#csave").onclick = () => saveConversation("council", session.list.map((c) => c.id), msgs());
       qa("#cdl").onclick = () => { const s = { ids: session.list.map((c) => c.id), kind: "council", date: new Date().toISOString(), messages: msgs() }; download(fileName(s), asText(s)); };
     }
@@ -654,7 +658,7 @@
         const rival = i > 0 && session.said.map((s) => s.c).find((o) => c.rivals[o.id]);
         if (!r.crisis && i > 0 && (rival || chance(0.65))) {
           const other = rival || session.said[Math.floor(Math.random() * session.said.length)].c;
-          const re = E.react(c, other);
+          const re = E.react(c, other, r.lang);
           if (re.text) { body = re.text + " " + body; tag = re.rival ? "to " + E.shortName(other) : (re.agree ? "agrees with " : "answers ") + E.shortName(other); }
         } else if (!r.crisis && i === 0 && p.name && chance(0.3)) body = p.name + ". " + body;
         ans.insertAdjacentHTML("beforeend", block(c, tag, i));
@@ -673,9 +677,9 @@
       const L = session.list, base = session.said.length;
       for (let i = 0; i < L.length; i++) {
         const c = L[i], other = L.find((o) => o !== c && c.rivals[o.id]) || L[(i + L.length - 1) % L.length];
-        const r = E.rebut(c, other);
+        const r = E.rebut(c, other, session.lang);
         ans.insertAdjacentHTML("beforeend", block(c, r.rival ? "to " + E.shortName(other) : (r.agree ? "agrees with " : "answers ") + E.shortName(other), base + i));
-        session.said.push({ c, text: `(to ${E.shortName(other)}) ` + r.text });
+        session.said.push({ c, text: `(${T("to " + E.shortName(other))}) ` + r.text });
         await speak(base + i, r.text, c);
       }
       ans.insertAdjacentHTML("beforeend", tools()); wireTools();
@@ -694,15 +698,16 @@
       const half = Math.ceil(list.length / 2);
       const side = new Map(ranked.map((r, i) => [r.c.id, i < half ? "pro" : "con"]));
       const LABEL = { pro: "for — do it", con: "against — not yet" };
-      session = { question: text, list, said: [] };
+      const L = textLang(text), TRD = L === "tr";
+      session = { question: text, list, said: [], lang: L };
       ans.innerHTML = "";
       let n = 0;
       const say = async (c, tag, body, prefix) => { ans.insertAdjacentHTML("beforeend", block(c, tag, n)); session.said.push({ c, text: (prefix || "") + body }); await speak(n, body, c); n++; };
       ans.insertAdjacentHTML("beforeend", `<div class="round">Opening arguments</div>`);
       for (const r of ranked) {
         const c = r.c, sd = side.get(c.id);
-        const body = [E.say(c, sd), E.topicLine(c, text)].filter(Boolean).join(" ");
-        await say(c, LABEL[sd], body, `[${sd === "pro" ? "for" : "against"}] `);
+        const body = [E.say(c, sd, null, null, L), E.topicLine(c, text, L)].filter(Boolean).join(" ");
+        await say(c, LABEL[sd], body, `[${T(sd === "pro" ? "for" : "against")}] `);
       }
       ans.insertAdjacentHTML("beforeend", `<div class="round">They answer the other side</div>`);
       for (const r of ranked) {
@@ -711,10 +716,10 @@
         const target = opp.find((o) => c.rivals[o.id]) || opp[Math.floor(Math.random() * opp.length)];
         // A rival speaks to their shared history; anyone else answers with a second argument for his own side
         // (his generic "I disagree" lines are about temperament and could contradict the side he argues).
-        const riv = c.rivals[target.id];
+        const riv = E.rivalLines(c, target, L);
         const first = riv && riv.length && chance(0.8) ? E.say(c, null, null, riv) : "";
-        const body = [first, E.say(c, sd), first ? "" : E.say(c, sd)].filter(Boolean).join(" ");
-        await say(c, "to " + E.shortName(target), body, `(to ${E.shortName(target)}) `);
+        const body = [first, E.say(c, sd, null, null, L), first ? "" : E.say(c, sd, null, null, L)].filter(Boolean).join(" ");
+        await say(c, "to " + E.shortName(target), body, `(${T("to " + E.shortName(target))}) `);
       }
       ans.insertAdjacentHTML("beforeend", `<div class="round">Verdicts</div>`);
       const votes = { pro: 0, con: 0 };
@@ -725,21 +730,21 @@
           const opp = ranked.map((x) => x.c).filter((o) => side.get(o.id) !== sd);
           const won = opp[Math.floor(Math.random() * opp.length)];
           sd = sd === "pro" ? "con" : "pro";
-          body = E.say(c, "agree", { name: E.shortName(won) }) + " I have changed my mind. ";
+          body = E.say(c, "agree", { name: TRD ? T(E.shortName(won)) : E.shortName(won) }, null, L) + (TRD ? " Fikrimi değiştirdim. " : " I have changed my mind. ");
         }
         votes[sd]++;
         // a "do it" verdict ends with his call to action; a "not yet" with one of his cautious lines
-        body += sd === "pro" ? "My verdict: do it. " + E.say(c, "closers") : "My verdict: not yet. " + E.say(c, "con");
-        await say(c, "verdict: " + (sd === "pro" ? "do it" : "not yet"), body.trim(), "[verdict] ");
+        body += sd === "pro" ? (TRD ? "Kararım: yap. " : "My verdict: do it. ") + E.say(c, "closers", null, null, L) : (TRD ? "Kararım: henüz değil. " : "My verdict: not yet. ") + E.say(c, "con", null, null, L);
+        await say(c, "verdict: " + (sd === "pro" ? "do it" : "not yet"), body.trim(), `[${T("verdict")}] `);
       }
       const total = votes.pro + votes.con;
       const summary = votes.pro === votes.con ? `The Council is split, ${votes.pro} to ${votes.con}. The choice is yours — and so is the responsibility.`
         : votes.pro > votes.con ? `${votes.pro} of ${total} say do it. The Council leans toward action.` : `${votes.con} of ${total} say not yet. The Council leans toward caution.`;
       ans.insertAdjacentHTML("beforeend", `<div class="tally"><b>${votes.pro}</b> do it · <b>${votes.con}</b> not yet<p>${esc(summary)}</p></div>`);
-      session.said.push({ c: { name: "The Council" }, text: summary });
+      session.said.push({ c: { name: T("The Council") }, text: T(summary) });
       ans.insertAdjacentHTML("beforeend", `<div class="council-tools"><button class="btn ghost small" id="csave">Save this debate</button><button class="btn ghost small" id="cdl">Download</button></div>`);
       const qa = (sel) => ans.querySelector(sel) || {};
-      const msgs = () => [{ who: "You", text: "Debate: " + session.question }].concat(session.said.map((s) => ({ who: s.c.name, text: s.text })));
+      const msgs = () => [{ who: T("You"), text: T("Debate:") + " " + session.question }].concat(session.said.map((s) => ({ who: s.c.name, text: s.text })));
       qa("#csave").onclick = () => saveConversation("council", session.list.map((c) => c.id), msgs());
       qa("#cdl").onclick = () => { const s = { ids: session.list.map((c) => c.id), kind: "council", date: new Date().toISOString(), messages: msgs() }; download(fileName(s), asText(s)); };
       busy = false; cs.disabled = false;
@@ -823,9 +828,13 @@
 
   // ---------- campaigns: 14-day programs; each day's task is that day's oath ----------
   const CKEY_CAMP = "ironcouncil.campaign", CHIST = "ironcouncil.campaigns.done";
-  const CAMPS = window.CAMPAIGNS || [];
+  // in Türkçe the campaigns come from js/campaigns-tr.js (same days, same tasks)
+  const CAMPS = (window.CAMPAIGNS || []).map((k) => {
+    const t = isTR() && (window.CAMPAIGNS_TR || {})[k.id];
+    return t ? Object.assign({}, k, t, { days: k.days.map((d, i) => (t.days[i] ? { task: t.days[i][0], word: t.days[i][1] } : d)) }) : k;
+  });
   // A task with {focus} filled in from what you told the leader when you began.
-  const fillTask = (k, text, focus) => text.replace(/\{focus\}/g, (focus && focus.trim()) || k.focusDefault || "your work");
+  const fillTask = (k, text, focus) => text.replace(/\{focus\}/g, (focus && focus.trim()) || k.focusDefault || T("your work"));
   const CAMP_RULES = [
     "Fourteen days, one task a day. Each day's task becomes that day's oath, sworn to the leader.",
     "On the Oath page press <b>Swear day N</b>, do the task, then mark it <b>kept</b> or <b>broken</b> — honestly. Nobody checks but you.",
@@ -918,7 +927,7 @@
       else {
         learn(text);
         const r = E.forgeReply(c, text, null, { tone: toneFor(c.id), lang: forcedLang(), bond: bondLevel(bond(c.id).score) });
-        reply = [E.say(c, "journal"), r.text].filter(Boolean).join(" ");
+        reply = [E.say(c, "journal", null, null, r.lang || textLang(text)), r.text].filter(Boolean).join(" ");
         // Writing to him once a day counts toward the bond.
         const b = bond(c.id); if (b.wrote !== dayKey()) { b.wrote = dayKey(); store(BKEY(c.id), b); bump(c.id, 1); }
       }
@@ -1037,7 +1046,7 @@
       const text = document.getElementById("oText").value.trim(); if (!text) return toast(T("Name the task first."));
       if (crisisGuard(text)) return;
       const c = byId(document.getElementById("oWho").value);
-      const reply = E.say(c, "oathTake", { oath: text });
+      const reply = E.say(c, "oathTake", { oath: text }, null, textLang(text));
       const all = oaths(); all.push({ date: dayKey(), id: c.id, text, status: "pending", reply }); saveOaths(all);
       viewOath();
     };
@@ -1049,7 +1058,7 @@
       if (o.status !== "pending") return;
       bump(o.id, status === "kept" ? 3 : -3);
       o.status = status;
-      o.verdict = E.say(c, status === "kept" ? "oathKept" : "oathBroken", { oath: o.text });
+      o.verdict = E.say(c, status === "kept" ? "oathKept" : "oathBroken", { oath: o.text }, null, textLang(o.text));
       saveOaths(all);
       const finale = campaignJudged(o, status);
       viewOath();
@@ -1364,12 +1373,13 @@
     const parts = [];
     const name = profile().name;
     parts.push(name ? `${name}.` : "");
-    if (st.kept + st.broken > 0) parts.push(E.say(c, st.kept >= st.broken ? "oathKept" : "oathBroken", { oath: "this week's oaths" }));
-    else parts.push(`No oath sworn this week. A word not given cannot be kept.`);
+    const TRW = lang === "tr" || (!lang && isTR());
+    if (st.kept + st.broken > 0) parts.push(E.say(c, st.kept >= st.broken ? "oathKept" : "oathBroken", { oath: TRW ? "bu haftanın yeminleri" : "this week's oaths" }, null, TRW ? "tr" : "en"));
+    else parts.push(TRW ? "Bu hafta hiç yemin etmedin. Verilmemiş bir söz tutulamaz." : `No oath sworn this week. A word not given cannot be kept.`);
     if (st.top.length) {
       const r = E.forgeReply(c, "", st.top[0][0], opts); if (r && r.text) parts.push(r.text);
-    } else parts.push(`You told me nothing of your days. Come back and speak.`);
-    parts.push(E.say(c, "closers"));
+    } else parts.push(TRW ? "Bana günlerinden hiçbir şey anlatmadın. Gel ve konuş." : `You told me nothing of your days. Come back and speak.`);
+    parts.push(E.say(c, "closers", null, null, TRW ? "tr" : "en"));
     return parts.filter(Boolean).join(" ");
   }
   function viewWeekly() {

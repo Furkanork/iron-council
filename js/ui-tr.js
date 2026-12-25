@@ -23,7 +23,7 @@ window.UI_TR = {
     "Save": "Kaydet", "Cancel": "Vazgeç", "Delete": "Sil", "Download": "İndir", "Clear": "Temizle", "Remove": "Kaldır", "Import": "İçe aktar",
     "OK": "Tamam", "Hide": "Gizle",
     "Read aloud": "Sesli oku", "▶ Listen": "▶ Dinle", "■ Stop": "■ Durdur",
-    "Conversation": "Sohbet", "Today": "Bugün",
+    "Conversation": "Sohbet", "Today": "Bugün", "your work": "işin",
 
     // ---- member cards (title, region, era, idea)
     "The Conqueror": "Fatih", "Ottoman Empire": "Osmanlı Devleti", "1432 – 1481": "1432 – 1481",
@@ -118,7 +118,7 @@ window.UI_TR = {
     "They answer each other": "Birbirlerine cevap veriyorlar", "Opening arguments": "Açılış konuşmaları", "They answer the other side": "Karşı tarafa cevap veriyorlar", "Verdicts": "Kararlar",
     "for — do it": "lehte: yap", "against — not yet": "aleyhte: henüz değil",
     "verdict: do it": "karar: yap", "verdict: not yet": "karar: henüz değil",
-    "do it ·": "yap ·", "not yet": "henüz değil",
+    "do it ·": "yap ·", "not yet": "henüz değil", "for": "lehte", "against": "aleyhte", "verdict": "karar", "You": "Sen", "Debate:": "Münazara:",
 
     // ---- Forge
     "The Forge": "Ocak",

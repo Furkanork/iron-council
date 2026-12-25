@@ -18,12 +18,13 @@ function sources() {
     ...pick(/^tr-.*\.js$/),          // Turkish lines (one file per member)
     ...pick(/^tr2-.*\.js$/),         // Turkish answers about himself and opinions of the others (extend tr-<id>.js)
     ...pick(/^tr3-.*\.js$/),         // Turkish soft/hard/heard/bond lines, questions back, feeling+topic lines, stories
+    ...pick(/^tr4-.*\.js$/),         // Turkish oath, memory, journal, debate and rival lines (task 1.12)
     ...pick(/^rivals-.*\.js$/),     // more pairs who answer each other in the Council
     ...pick(/^story-.*\.js$/),      // more stories from each life
     ...pick(/^combo-.*\.js$/),      // lines written for one feeling + one topic together
     "emblems.js",
     "engine.js", "campaigns.js", "campaigns-2.js", "campaigns-3.js",
-    "ui-tr.js",                     // the interface in Türkçe (task 4.1): exact strings and patterns
+    "campaigns-tr.js", "bios-tr.js", "ui-tr.js",                     // the interface in Türkçe (task 4.1): exact strings and patterns
   ];
 }
 
