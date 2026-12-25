@@ -4,6 +4,7 @@
  * 1. every page at desktop width (smoke.js with VIEWPORT=1280x800)
  * 2. offline: after one visit the service worker serves the whole site with no network, and chat still answers
  * 3. backup and restore between two separate browsers (clean profiles): chats, oaths, journal, settings survive
+ * 4. daily reminder: shown once when the hour has passed and no oath is sworn; silent after the oath; can be turned off
  * Needs playwright (like smoke.js). Starts serve.js itself on port 8099.
  */
 const { spawn, spawnSync } = require("child_process");
@@ -82,6 +83,47 @@ const ok = (c, what) => { checks++; if (!c) { fails++; console.log("  ✗ " + wh
       const before = await b.evaluate(() => JSON.parse(localStorage.getItem("ironcouncil.chat.rumi")).length);
       await b.setInputFiles("#rs", file); await b.waitForTimeout(400);
       ok(await b.evaluate(() => JSON.parse(localStorage.getItem("ironcouncil.chat.rumi")).length) === before, "restoring the same file again does not duplicate the chat");
+    }
+    // 4. daily reminder (3.8): turned on in Settings, fires once when the hour has passed and no oath is sworn.
+    // Headless Chromium cannot show real notifications, so permission and showNotification are stubbed and counted.
+    console.log("Daily reminder");
+    {
+      const ctx = await browser.newContext({ permissions: ["notifications"] });
+      await ctx.addInitScript(() => {
+        Object.defineProperty(Notification, "permission", { get: () => "granted" });
+        Notification.requestPermission = async () => "granted";
+        ServiceWorkerRegistration.prototype.showNotification = async function (title, o) { localStorage.setItem("test.shown", String(+(localStorage.getItem("test.shown") || 0) + 1)); localStorage.setItem("test.last", title + " | " + (o && o.body)); };
+      });
+      const p = await ctx.newPage(); const errs = []; p.on("pageerror", (e) => errs.push(String(e)));
+      await p.goto(BASE + "#/settings"); await p.evaluate(() => navigator.serviceWorker.ready);
+      await p.reload(); await p.waitForSelector("#sRemind");
+      await p.fill("#sRemindAt", "00:00"); await p.dispatchEvent("#sRemindAt", "change");
+      await p.check("#sRemind"); await p.waitForTimeout(1200);
+      const shown = () => p.evaluate(() => +(localStorage.getItem("test.shown") || 0));
+      ok(await shown() === 1, "a reminder is shown when the hour has passed and no oath is sworn (" + await p.evaluate(() => localStorage.getItem("test.last")) + ")");
+      const state = () => p.evaluate(async () => (await (await caches.open("iron-council-reminder")).match("state")).json());
+      const st = await state();
+      ok(st.on === true && st.time === "00:00" && !!st.body && !!st.shown, "reminder state is saved for the service worker");
+      await p.reload(); await p.waitForTimeout(1000);
+      ok(await shown() === 1, "only one reminder per day, even after reopening the app");
+      // the worker's own check (what a periodic wake runs)
+      const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker");
+      await sw.evaluate(() => { self.__n = 0; self.registration.showNotification = async () => { self.__n++; }; });
+      await sw.evaluate(() => checkReminder());
+      ok(await sw.evaluate(() => self.__n) === 0, "the worker does not repeat a reminder already shown today");
+      await p.evaluate(async () => { const c = await caches.open("iron-council-reminder"); const s = await (await c.match("state")).json(); s.shown = ""; await c.put("state", new Response(JSON.stringify(s))); });
+      await sw.evaluate(() => checkReminder());
+      ok(await sw.evaluate(() => self.__n) === 1, "the worker shows it when the app is closed and none was shown today");
+      // after swearing today's oath, nothing more
+      await p.evaluate(async () => { const c = await caches.open("iron-council-reminder"); const s = await (await c.match("state")).json(); s.shown = ""; await c.put("state", new Response(JSON.stringify(s))); });
+      await p.evaluate(() => { const d = new Date(), k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; localStorage.setItem("ironcouncil.oaths", JSON.stringify([{ date: k, id: "rumi", text: "walk", status: "pending" }])); localStorage.setItem("test.shown", "0"); });
+      await p.reload(); await p.waitForTimeout(1200);
+      await sw.evaluate(() => checkReminder());
+      ok(await shown() === 0 && await sw.evaluate(() => self.__n) === 1, "no reminder once today's oath is sworn");
+      await p.goto(BASE + "#/settings"); await p.waitForSelector("#sRemind"); await p.uncheck("#sRemind"); await p.waitForTimeout(500);
+      ok((await state()).on === false, "turning it off is saved");
+      ok(errs.length === 0, "no page errors (" + errs.join("; ") + ")");
+      await ctx.close();
     }
     await browser.close();
   } finally { srv.kill(); }

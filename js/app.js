@@ -93,7 +93,7 @@
   // ---------- the daily oath ----------
   const OKEY = "ironcouncil.oaths";
   const oaths = () => load(OKEY, []);
-  const saveOaths = (o) => store(OKEY, o.slice(-400));
+  const saveOaths = (o) => { store(OKEY, o.slice(-400)); syncReminder(); };
   const todaysOath = () => oaths().find((o) => o.date === dayKey());
   const unjudged = () => oaths().filter((o) => o.date < dayKey() && o.status === "pending");
   function streak() {
@@ -1130,6 +1130,13 @@
   }
 
   // ---------- settings ----------
+  function remindHelp() {
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent), installed = matchMedia("(display-mode: standalone)").matches;
+    if (Notification.permission === "denied") return "Notifications are blocked for this site; allow them in your browser's site settings to use this.";
+    if (ios) return installed ? "On iPhone it only arrives while the app is open." : "On iPhone: add the site to your Home Screen first (Share, Add to Home Screen); even then it only arrives while the app is open.";
+    return installed ? "A nudge if you haven't sworn today's oath. When the app is closed, your phone decides the exact time, so it may come later." : "A nudge if you haven't sworn today's oath. Works best with the app installed on Android; otherwise only while this page is open.";
+  }
+
   function viewSettings() {
     const st = settings();
     const opt = (v, label, cur) => `<option value="${v}"${(cur || "") === v ? " selected" : ""}>${label}</option>`;
@@ -1147,6 +1154,10 @@
           <select id="sLang">${opt("", "Automatic", st.lang)}${opt("en", "Always English", st.lang)}${opt("tr", "Always Türkçe", st.lang)}</select></label>
         ${canSpeak ? `<label class="set-row" for="sRate"><span><b>Reading speed</b><small>For the ▶ Listen button, which uses your device's own voices.</small></span>
           <select id="sRate">${opt("", "Normal", String(st.speechRate || ""))}${opt("0.8", "Slower", String(st.speechRate || ""))}${opt("1.2", "Faster", String(st.speechRate || ""))}</select></label>` : ""}
+        ${canNotify ? `<label class="set-row set-check" for="sRemind"><span><b>Daily reminder</b><small id="sRemindHelp">${remindHelp()}</small></span>
+          <input type="checkbox" id="sRemind"${st.remind && Notification.permission === "granted" ? " checked" : ""}></label>
+        <label class="set-row" for="sRemindAt"><span><b>Remind me at</b><small>Only if today's oath isn't sworn by then.</small></span>
+          <input type="time" id="sRemindAt" value="${esc(st.remindAt || "20:00")}"></label>` : ""}
       </div>
       <div class="panel"><div class="label">Delete everything</div>
         <p class="help">${esc(backupSummary())} Deleting removes all chats, oaths, bonds, moods, journal, saved items, Forge training, Misread-me fixes and these settings from this browser. Download a backup first (Saved page) if you may want them back.</p>
@@ -1156,6 +1167,21 @@
     document.getElementById("sSize").onchange = (e) => save("size", e.target.value);
     document.getElementById("sCalm").onchange = (e) => save("calm", e.target.checked);
     document.getElementById("sLang").onchange = (e) => save("lang", e.target.value);
+    const sRemind = document.getElementById("sRemind");
+    if (sRemind) {
+      sRemind.onchange = async (e) => {
+        const o = settings();
+        if (e.target.checked) {
+          let p = Notification.permission;
+          if (p !== "granted") { try { p = await Notification.requestPermission(); } catch { p = "denied"; } }
+          if (p !== "granted") { e.target.checked = false; delete o.remind; store(SETKEY, o); toast(p === "denied" ? "Notifications are blocked for this site. Allow them in your browser's site settings first." : "No permission was given, so no reminder is set."); }
+          else { o.remind = true; store(SETKEY, o); toast("Reminder on."); }
+        } else { delete o.remind; store(SETKEY, o); }
+        document.getElementById("sRemindHelp").textContent = remindHelp();
+        syncReminder();
+      };
+      document.getElementById("sRemindAt").onchange = (e) => { const o = settings(); if (/^\d\d:\d\d$/.test(e.target.value)) o.remindAt = e.target.value; else delete o.remindAt; store(SETKEY, o); syncReminder(); };
+    }
     const sRate = document.getElementById("sRate"); if (sRate) sRate.onchange = (e) => { const o = settings(); if (e.target.value) o.speechRate = +e.target.value; else delete o.speechRate; store(SETKEY, o); };
     document.getElementById("sWipe").onclick = () => {
       if (!confirm("Delete ALL your data on this device? This cannot be undone.")) return;
@@ -1165,6 +1191,51 @@
       applySettings(); toast("Everything was deleted."); location.hash = "#/"; route();
     };
   }
+
+  // ---------- daily reminder (3.8) ----------
+  // A nudge at a chosen time if today's oath isn't sworn yet. No server: while the app is open a timer fires it;
+  // when it's closed, an installed app on Android (Chrome) may wake the service worker about twice a day (periodic sync)
+  // and it checks the same state, kept in a small cache so the worker can read it. iPhone: only while the app is open.
+  var canNotify = "Notification" in window && "serviceWorker" in navigator;
+  var REMCACHE = "iron-council-reminder";
+  const remLines = (tr) => tr
+    ? ["Bugünün andını henüz içmedin. Tek bir iş seç ve söz ver.", "Gün geçiyor. Andın nerede?", "Yarın soracağım. Bugün ne yapacaksın?"]
+    : ["You haven't sworn today's oath yet. Pick one task and give your word.", "The day is moving. Where is your oath?", "Tomorrow I will ask. What will you do today?"];
+  const remTr = () => settings().lang === "tr" || (!settings().lang && /^tr/i.test(navigator.language || ""));
+  async function remState() { try { const r = await (await caches.open(REMCACHE)).match("state"); return r ? await r.json() : {}; } catch { return {}; } }
+  async function remSave(o) { try { await (await caches.open(REMCACHE)).put("state", new Response(JSON.stringify(o), { headers: { "content-type": "application/json" } })); } catch {} }
+  function remMessage() {
+    const last = oaths().slice(-1)[0], c = (last && byId(last.id)) || C[Math.floor(Math.random() * C.length)];
+    const lines = remLines(remTr());
+    return { title: c.name, body: lines[Math.floor(Math.random() * lines.length)] };
+  }
+  var remTimer = null;
+  async function syncReminder() {
+    if (!canNotify || typeof caches === "undefined") return;
+    const st = settings(), on = !!st.remind && Notification.permission === "granted", time = st.remindAt || "20:00";
+    const old = await remState(), m = remMessage();
+    await remSave({ on, time, sworn: todaysOath() ? dayKey() : "", shown: old.shown || "", title: m.title, body: m.body });
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (reg.periodicSync) { if (on) await reg.periodicSync.register("oath-reminder", { minInterval: 12 * 3600 * 1000 }); else await reg.periodicSync.unregister("oath-reminder"); }
+    } catch {}
+    clearTimeout(remTimer);
+    if (!on) return;
+    const [h, mi] = time.split(":").map(Number), at = new Date(); at.setHours(h, mi, 0, 0);
+    const wait = at - Date.now();
+    if (wait > 0 && wait < 864e5) remTimer = setTimeout(fireReminder, wait); else fireReminder();
+  }
+  async function fireReminder() {
+    const st = settings(); if (!st.remind || Notification.permission !== "granted" || todaysOath()) return;
+    const [h, mi] = (st.remindAt || "20:00").split(":").map(Number), now = new Date();
+    if (now.getHours() * 60 + now.getMinutes() < h * 60 + mi) return;
+    const s = await remState(); if (s.shown === dayKey()) return;
+    s.shown = dayKey(); await remSave(s);
+    const m = remMessage();
+    try { (await navigator.serviceWorker.ready).showNotification(m.title, { body: m.body, icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: "oath", data: { url: "./#/oath" } }); }
+    catch { try { new Notification(m.title, { body: m.body, icon: "icons/icon-192.png" }); } catch {} }
+  }
+  syncReminder();
 
   // ---------- search ----------
   function viewSearch() {
