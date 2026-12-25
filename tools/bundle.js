@@ -23,6 +23,7 @@ function sources() {
     ...pick(/^combo-.*\.js$/),      // lines written for one feeling + one topic together
     "emblems.js",
     "engine.js", "campaigns.js", "campaigns-2.js", "campaigns-3.js",
+    "ui-tr.js",                     // the interface in Türkçe (task 4.1): exact strings and patterns
   ];
 }
 

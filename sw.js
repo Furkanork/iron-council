@@ -1,6 +1,6 @@
 // Offline support. Online: always fetch the newest files (and keep a copy).
 // Offline: serve the last copy, so the app opens with no connection.
-const CACHE = "iron-council-v36";
+const CACHE = "iron-council-v37";
 const REMCACHE = "iron-council-reminder"; // daily reminder state, written by the page (kept across updates)
 
 self.addEventListener("install", (e) => {

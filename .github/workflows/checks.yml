@@ -38,3 +38,5 @@ jobs:
         run: node tests/smoke.js
       - name: Desktop, offline, backup and restore (tests/full.js)
         run: node tests/full.js
+      - name: Whole interface in Turkish (tests/ui-tr.js)
+        run: node tests/ui-tr.js

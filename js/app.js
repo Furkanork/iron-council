@@ -45,13 +45,75 @@
     root.style.fontSize = st.size === "large" ? "112%" : st.size === "xlarge" ? "125%" : "";
     root.classList.toggle("calm", !!st.calm);
   };
+  // ---------- interface language (4.1) ----------
+  // Interface text is written in English in this file; with Türkçe chosen (Settings, or a Turkish device), every rendered
+  // text node and label is looked up in window.UI_TR (js/ui-tr.js): exact strings first, then patterns for strings with a
+  // name or number in them, then " · "-separated parts one by one. What you wrote and what the members say is never touched.
+  const UI = window.UI_TR || { words: {}, patterns: [] };
+  const uiLang = () => { const l = settings().ui; return l === "en" || l === "tr" ? l : /^tr/i.test(navigator.language || "") ? "tr" : "en"; };
+  const isTR = () => uiLang() === "tr";
+  const UI_PATTERNS = (UI.patterns || []).map(([re, to]) => [new RegExp("^" + re + "$", "u"), to]);
+  function trOne(s) {
+    if (Object.prototype.hasOwnProperty.call(UI.words, s)) return UI.words[s];
+    // in a pattern's Turkish: $1 is the matched part (looked up in words, also item by item in "A, B"), %1:status looks it
+    // up in maps.status, @1:dat adds a Turkish case ending to it (dat/acc/gen/ins, by vowel harmony; see UI.suffix)
+    const word = (v) => { if (v == null) return ""; if (Object.prototype.hasOwnProperty.call(UI.words, v)) return UI.words[v]; return v.includes(", ") ? v.split(", ").map((x) => (Object.prototype.hasOwnProperty.call(UI.words, x) ? UI.words[x] : x)).join(", ") : v; };
+    for (const [re, to] of UI_PATTERNS) if (re.test(s)) return s.replace(re, (...m) => to
+      .replace(/%(\d):(\w+)/g, (x, n, map) => { const v = m[+n] || "", t = (UI.maps || {})[map] || {}; return Object.prototype.hasOwnProperty.call(t, v) ? t[v] : v; })
+      .replace(/@(\d):(\w+)/g, (x, n, kind) => (UI.suffix ? UI.suffix(word(m[+n]), kind) : word(m[+n])))
+      .replace(/\$(\d)/g, (x, n) => word(m[+n])));
+    return null;
+  }
+  function trText(s) {
+    const lead = s.match(/^\s*/)[0], tail = s.match(/\s*$/)[0], core = s.trim();
+    if (!core) return s;
+    if (/^· ./.test(core)) { const r = trText(core.slice(2)); return lead + "· " + r + tail; }
+    let out = trOne(core);
+    if (out == null && core.includes(" · ")) { const parts = core.split(" · "), tr = parts.map((x) => trOne(x)); if (tr.some((x) => x != null)) out = parts.map((x, i) => (tr[i] != null ? tr[i] : x)).join(" · "); }
+    return out == null ? s : lead + out + tail;
+  }
+  // T("...") for text that never reaches the page as a node (toasts, confirm dialogs, file contents).
+  const T = (s) => (isTR() && typeof s === "string" ? trText(s) : s);
+  const NO_TR = ".body, .msg.user, .entry-text, blockquote, .sres span, .saved b, .mislist q, [id^='a-'], .no-tr, textarea, script, style";
+  const HTML_TR = ["P", "LI", "SMALL", "SPAN", "DIV", "LABEL", "H2", "H3", "H4", "FOOTER"];
+  const doneText = new WeakSet(), doneAttr = new WeakMap(); // never translate the same node twice ("Tu" → "Sa" → "Ct")
+  const TR_ATTRS = ["placeholder", "aria-label", "title", "label"];
+  function translateTree(root) {
+    if (!isTR() || !root) return;
+    const text = (n) => { if (doneText.has(n)) return; doneText.add(n); const v = trText(n.nodeValue); if (v !== n.nodeValue) { n.nodeValue = v; doneText.add(n); } };
+    if (root.nodeType === 3) { const el = root.parentElement; if (el && !el.closest(NO_TR)) text(root); return; }
+    if (root.nodeType !== 1 || root.closest(NO_TR)) return;
+    // a sentence with <b>/<a> inside is swapped whole when its exact markup is in UI_TR.html
+    if (UI.html) for (const el of [root, ...root.querySelectorAll(HTML_TR.join(","))]) {
+      if (!HTML_TR.includes(el.tagName) || el.closest(NO_TR) || !el.firstElementChild) continue;
+      const k = el.innerHTML.replace(/\s+/g, " ").trim();
+      if (Object.prototype.hasOwnProperty.call(UI.html, k)) { el.innerHTML = UI.html[k]; el.querySelectorAll("*").forEach((x) => x.childNodes.forEach((n) => n.nodeType === 3 && doneText.add(n))); el.childNodes.forEach((n) => n.nodeType === 3 && doneText.add(n)); }
+    }
+    const els = [root, ...root.querySelectorAll("*")];
+    for (const el of els) {
+      if (el.closest(NO_TR)) continue;
+      let seen = doneAttr.get(el); if (!seen) doneAttr.set(el, (seen = {}));
+      for (const a of TR_ATTRS) if (el.hasAttribute(a)) { const v = el.getAttribute(a); if (seen[a] === v) continue; const t = trText(v); seen[a] = t; if (t !== v) el.setAttribute(a, t); }
+      for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) text(n);
+    }
+  }
+  const trObserver = new MutationObserver((list) => { if (!isTR()) return; for (const m of list) for (const n of m.addedNodes) translateTree(n); });
+  function applyUiLang() {
+    document.documentElement.lang = uiLang();
+    trObserver.disconnect();
+    if (isTR()) { translateTree(document.body); trObserver.observe(document.body, { childList: true, subtree: true }); }
+  }
   const toneFor = (id) => localStorage.getItem("ironcouncil.tone." + id) || settings().tone || "";
   const forcedLang = () => { const l = settings().lang; return l === "en" || l === "tr" ? l : undefined; };
+  // a feeling chip (no words typed) is answered in the interface language unless an answer language is set
+  const langFor = (text) => forcedLang() || (!String(text || "").trim() && isTR() ? "tr" : undefined);
+  const moodLabel = (m) => (m && E.MOOD_LABELS[m] ? T(E.MOOD_LABELS[m]) : undefined);
   applySettings();
-  const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast("Browser storage is full."); } };
+  const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { toast(T("Browser storage is full.")); } };
   const pad = (n) => String(n).padStart(2, "0");
   const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const prettyDay = (k) => new Date(k + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  const LOC = () => (isTR() ? "tr-TR" : undefined); // dates follow the interface language
+  const prettyDay = (k) => new Date(k + "T12:00:00").toLocaleDateString(LOC(), { weekday: "short", day: "numeric", month: "short" });
   const chance = (p) => Math.random() < p;
 
   // ---------- memory: who you are ----------
@@ -147,12 +209,12 @@
       g.fillStyle = "#5d5b57"; g.font = '700 26px "Cinzel", Georgia, serif'; g.fillText("THE IRON COUNCIL", W / 2, 1262);
       g.fillStyle = "#4a4a50"; g.font = '400 22px "EB Garamond", Georgia, serif'; g.fillText("Written in the spirit of the figure, not a real quote.", W / 2, 1300);
       const blob = await new Promise((res) => cv.toBlob(res, "image/png"));
-      if (!blob) return toast("Could not make the picture.");
+      if (!blob) return toast(T("Could not make the picture."));
       const file = new File([blob], "iron-council-" + c.id + ".png", { type: "image/png" });
       if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: c.name }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      toast("Picture saved.");
-    } catch (e) { toast("Could not make the picture."); } finally { if (btn) btn.disabled = false; }
+      toast(T("Picture saved."));
+    } catch (e) { toast(T("Could not make the picture.")); } finally { if (btn) btn.disabled = false; }
   }
   window.__quoteCard = (id, text) => quoteCard(byId(id), text); // used by the smoke test
 
@@ -178,14 +240,14 @@
     if (speakingBtn) { speakingBtn.textContent = speakingBtn.dataset.short ? "▶" : listenLabel(false); speakingBtn.setAttribute("aria-pressed", "false"); speakingBtn = null; }
   }
   function speakAloud(c, text, btn) {
-    if (!canSpeak) return toast("This browser can't read aloud.");
+    if (!canSpeak) return toast(T("This browser can't read aloud."));
     if (speakingBtn === btn) return stopSpeaking();
     stopSpeaking();
     const clean = String(text || "").replace(/[*_#>]/g, " ").replace(/\s+/g, " ").trim(); if (!clean) return;
     const lang = E.detectLang(clean) === "tr" ? "tr" : "en";
     const u = new SpeechSynthesisUtterance(clean);
     u.lang = lang === "tr" ? "tr-TR" : "en-GB";
-    const v = pickVoice(lang, c && c.female); if (v) u.voice = v; else if (lang === "tr") toast("No Turkish voice on this device: it may sound odd.");
+    const v = pickVoice(lang, c && c.female); if (v) u.voice = v; else if (lang === "tr") toast(T("No Turkish voice on this device: it may sound odd."));
     const [pitch, rate] = VOICE[c && c.id] || [1, 1];
     u.pitch = pitch; u.rate = rate * (settings().speechRate || 1);
     u.onend = u.onerror = () => { if (speakingBtn === btn) stopSpeaking(); };
@@ -205,16 +267,16 @@
   const SKEY = "ironcouncil.saved";
   const savedList = () => load(SKEY, []);
   function saveConversation(kind, ids, messages) {
-    if (!messages.length) return toast("Nothing to save yet.");
+    if (!messages.length) return toast(T("Nothing to save yet."));
     const firstUser = (messages.find((m) => m.who === "You") || messages[0]).text;
     const list = savedList();
     list.unshift({ sid: Date.now().toString(36), kind, ids, title: firstUser.length > 70 ? firstUser.slice(0, 67) + "…" : firstUser, date: new Date().toISOString(), messages });
     store(SKEY, list.slice(0, 200));
-    toast("Conversation saved. Find it under Saved.");
+    toast(T("Conversation saved. Find it under Saved."));
   }
   function asText(s) {
     const names = s.ids.map((id) => (byId(id) || {}).name).filter(Boolean).join(", ");
-    return `The Iron Council — ${s.kind === "council" ? "Council" : "Conversation"} with ${names}\n${new Date(s.date).toLocaleString()}\n\n` +
+    return `The Iron Council — ${T((s.kind === "council" ? "Council" : "Conversation") + " with " + names)}\n${new Date(s.date).toLocaleString(LOC())}\n\n` +
       s.messages.map((m) => `${m.who}:\n${m.text}\n`).join("\n");
   }
   function download(name, text) {
@@ -274,7 +336,7 @@
   // ---------- answering (shared by chat + council) ----------
   // Composed instantly in under a millisecond; revealed quickly so it reads as spoken.
   async function answer(char, question, mood, ctx, onUpdate) {
-    ctx = Object.assign({ lang: forcedLang() }, ctx);
+    ctx = Object.assign({ lang: langFor(question) }, ctx);
     const r = E.forgeReply(char, question, mood, ctx);
     if (!r.crisis && ctx && ctx.prefix) r.text = ctx.prefix + " " + r.text;
     if (r.crisis) { onUpdate(r.text, true, r); return; }
@@ -326,7 +388,7 @@
     const o = oathOfDay();
     app.innerHTML = `
       <section class="hero">
-        <h1>The Iron Council</h1>
+        <h1 lang="en">The Iron Council</h1>
         <p>People of every era who held one idea and would not let go of it. Tell them what you are facing.</p>
       </section>
       ${oathBanner()}
@@ -345,11 +407,13 @@
   }
 
   // UI wording for female members (Joan): he/him/his -> she/her/her. Used only on interface text, never on character content.
-  const g = (c, s) => !c || !c.female ? s : s
+  const g = (c, s) => !c || !c.female || isTR() ? s : s
     .replace(/\bhimself\b/g, "herself").replace(/\bhim\b/g, "her").replace(/\bHim\b/g, "Her")
     .replace(/\bhis\b/g, "her").replace(/\bHis\b/g, "Her").replace(/\bhe'd\b/g, "she'd").replace(/\bHe'll\b/g, "She'll")
     .replace(/\bhe\b/g, "she").replace(/\bHe\b/g, "She");
 
+  // (in Türkçe the chips send Turkish questions, so the answer comes in Turkish too)
+  const ASKS_TR = ["Bir hikâye anlat", "Nasıl hissediyorsun?", "Neden korkuyorsun?", "Pişman mısın?", "En gurur duyduğun an?", "En zor anın neydi?", "Kimi sevdin?", "Nasıl öldün?", "Benim hakkımda ne düşünüyorsun?"];
   const ASKS = ["Tell me a story", "How do you feel?", "What do you fear?", "Do you regret anything?", "Your proudest moment?", "Your hardest moment?", "Who did you love?", "How did you die?", "What do you think of me?"];
 
   function viewChar(id) {
@@ -394,7 +458,7 @@
           ${bondHTML(c)}
           <button class="btn ghost small toggle-more" id="moreBtn">${g(c, "About him")}</button>
           <div class="dossier-more">
-          <p>${esc(c.bio)}</p>
+          <p class="no-tr bio">${esc(c.bio)}</p>
           <h4>Words</h4>
           ${quotesHTML(c)}
           <div class="links">
@@ -415,7 +479,7 @@
           </div>
           <div class="log" id="log" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Conversation"></div>
           <div class="moods" id="moods">${E.MOODS.concat("general").map((m) => `<button class="chip" data-m="${m}">${E.MOOD_LABELS[m]}</button>`).join("")}</div>
-          <div class="moods asks" id="asks"><span class="asks-label">${g(c, "Ask him:")}</span>${ASKS.map((x) => `<button class="chip ghost-chip" data-ask="${esc(x)}">${esc(x)}</button>`).join("")}</div>
+          <div class="moods asks" id="asks"><span class="asks-label">${g(c, "Ask him:")}</span>${(isTR() ? ASKS_TR : ASKS).map((x) => `<button class="chip ghost-chip" data-ask="${esc(x)}">${esc(x)}</button>`).join("")}</div>
           <div class="composer">
             <textarea id="q" placeholder="Tell ${esc(c.name)} what you're facing… (English or Türkçe)"></textarea>
             <button class="btn" id="send">Speak</button>
@@ -429,7 +493,7 @@
     function msgHTML(m, i) {
       if (m.role === "user") return `<div class="msg user">${esc(m.content)}</div>`;
       const tag = m.taught ? '<span class="tag">· taught</span>' : m.read ? `<span class="tag">· ${esc(m.read)}</span>` : "";
-      const typed = m.q !== undefined && m.q !== E.MOOD_LABELS[m.mood];
+      const typed = m.q !== undefined && m.q !== E.MOOD_LABELS[m.mood] && m.q !== moodLabel(m.mood);
       const tools = !m.pending && !m.crisis && !m.memory && m.q !== undefined ?`<div class="tools"><button data-again="${i}">↻ Another answer</button><button data-keep="${i}">★ Keep as training</button><button data-pic="${i}">▣ Picture</button>${canSpeak ? `<button data-say="${i}" aria-pressed="false">▶ Listen</button>` : ""}${typed ? `<button data-fix="${i}">✎ Misread me</button>` : ""}</div>` : "";
       const opt = (v, label, cur) => `<option value="${v}"${v === (cur || "") ? " selected" : ""}>${esc(label)}</option>`;
       const fix = m.fixing ? `<div class="fix">
@@ -456,8 +520,8 @@
     }
     async function ask(text, mood) {
       if (busy) return; setBusy(true);
-      log.push({ role: "user", content: text || E.MOOD_LABELS[mood] });
-      const slot = { role: "char", content: "", pending: true, q: text || E.MOOD_LABELS[mood], mood };
+      log.push({ role: "user", content: text || moodLabel(mood) });
+      const slot = { role: "char", content: "", pending: true, q: text || moodLabel(mood), mood };
       log.push(slot); render();
       const bodyEl = logEl.lastElementChild.querySelector(".body");
       const paint = perFrame((t) => { const stick = nearBottom(); bodyEl.textContent = t; if (stick) logEl.scrollTop = logEl.scrollHeight; });
@@ -516,7 +580,7 @@
         toast(g(c, `Noted. ${c.name} will read that your way from now on.`));
         ask(m.q, null); return;
       }
-      if (again !== undefined) { const m = log[+again]; ask(m.q === E.MOOD_LABELS[m.mood] ? "" : m.q, m.mood); }
+      if (again !== undefined) { const m = log[+again]; ask(m.q === E.MOOD_LABELS[m.mood] || m.q === moodLabel(m.mood) ? "" : m.q, m.mood); }
       if (keep !== undefined) {
         const m = log[+keep]; const t = E.getTraining(c.id);
         t.examples.push({ q: m.q, a: m.content }); E.saveTraining(c.id, t);
@@ -524,13 +588,13 @@
       }
     };
     document.getElementById("moreBtn").onclick = (e) => { const d = e.target.closest(".dossier"); d.classList.toggle("open"); e.target.textContent = d.classList.contains("open") ? "Hide" : g(c, "About him"); };
-    document.getElementById("clearChat").onclick = () => { if (log.length && !confirm("Clear this chat? Save it first if you want to keep it.")) return; log.length = 0; persist(); render(); };
+    document.getElementById("clearChat").onclick = () => { if (log.length && !confirm(T("Clear this chat? Save it first if you want to keep it."))) return; log.length = 0; persist(); render(); };
     const toneEl = document.getElementById("tone");
     toneEl.value = localStorage.getItem(TKEY) || settings().tone || "";
     toneEl.onchange = () => { localStorage.setItem(TKEY, toneEl.value); toast(toneEl.value === "gentle" ? g(c, `${c.name} will be gentler with you.`) : toneEl.value === "hard" ? `${c.name} will not spare you.` : `${c.name} speaks as usual.`); };
     const asMessages = () => log.filter((m) => !m.pending && m.content).map((m) => ({ who: m.role === "user" ? "You" : c.name, text: m.content }));
     document.getElementById("saveChat").onclick = () => saveConversation("chat", [c.id], asMessages());
-    document.getElementById("dlChat").onclick = () => { const m = asMessages(); if (!m.length) return toast("Nothing to download yet."); const s = { ids: [c.id], kind: "chat", date: new Date().toISOString(), messages: m }; download(fileName(s), asText(s)); };
+    document.getElementById("dlChat").onclick = () => { const m = asMessages(); if (!m.length) return toast(T("Nothing to download yet.")); const s = { ids: [c.id], kind: "chat", date: new Date().toISOString(), messages: m }; download(fileName(s), asText(s)); };
     render(); if (matchMedia("(min-width: 861px)").matches) q.focus();
   }
 
@@ -551,7 +615,7 @@
     document.getElementById("pick").onclick = (e) => {
       const b = e.target.closest(".chip"); if (!b) return;
       const id = b.dataset.id;
-      if (chosen.has(id)) chosen.delete(id); else { if (chosen.size >= 4) return toast("Up to four voices at once."); chosen.add(id); }
+      if (chosen.has(id)) chosen.delete(id); else { if (chosen.size >= 4) return toast(T("Up to four voices at once.")); chosen.add(id); }
       b.classList.toggle("on", chosen.has(id)); b.setAttribute("aria-pressed", String(chosen.has(id)));
       localStorage.setItem("ironcouncil.council", JSON.stringify([...chosen]));
     };
@@ -577,15 +641,15 @@
     // They speak in turn. After the first, each may answer someone who spoke before him.
     async function summon(text, mood) {
       if (busy) return;
-      if (!chosen.size) return toast("Choose at least one member above.");
+      if (!chosen.size) return toast(T("Choose at least one member above."));
       busy = true; cs.disabled = true;
       const list = C.filter((c) => chosen.has(c.id));
-      session = { question: text || E.MOOD_LABELS[mood], list, said: [] };
+      session = { question: text || moodLabel(mood), list, said: [] };
       ans.innerHTML = "";
       const p = profile();
       for (let i = 0; i < list.length; i++) {
         const c = list[i];
-        const r = E.forgeReply(c, text, mood, { lang: forcedLang() });
+        const r = E.forgeReply(c, text, mood, { lang: langFor(text) });
         let body = r.text, tag = "";
         const rival = i > 0 && session.said.map((s) => s.c).find((o) => c.rivals[o.id]);
         if (!r.crisis && i > 0 && (rival || chance(0.65))) {
@@ -621,7 +685,7 @@
     async function debate(text) {
       if (busy) return;
       const list = C.filter((c) => chosen.has(c.id));
-      if (list.length < 2) return toast("Choose at least two members for a debate.");
+      if (list.length < 2) return toast(T("Choose at least two members for a debate."));
       if (E.isCrisis(text)) { ans.innerHTML = `<div class="answer crisis"><div>${esc(E.crisisMessage(text))}</div></div>`; return; }
       busy = true; cs.disabled = true;
       // Bold tempers lean "do it", calm ones lean "not yet" — with chance, and never all on one side.
@@ -707,14 +771,14 @@
           <p class="help">${g(c, "A position he holds. He'll argue from it and use it in answers.")}</p>
           <div class="field"><input id="bIn" placeholder="e.g. Sleep and training are weapons, not luxuries."></div>
           <button class="btn small" id="bAdd">Add belief</button>
-          <ul class="items">${t.beliefs.map((b, i) => `<li><span>${esc(b)}</span><button data-del="beliefs:${i}" title="Remove">×</button></li>`).join("")}</ul>
+          <ul class="items">${t.beliefs.map((b, i) => `<li><span class="no-tr">${esc(b)}</span><button data-del="beliefs:${i}" title="Remove">×</button></li>`).join("")}</ul>
         </div>
         <div class="panel">
           <h3>Example answers</h3>
           <p class="help">${g(c, "Show how he'd answer a specific situation. When you ask something similar, he answers with this.")} Tip: use ★ in a chat to save answers you like.</p>
           <div class="field"><input id="eQ" placeholder="Question — e.g. I skipped the gym again."><textarea id="eA" placeholder="${g(c, "His answer, in his voice.")}"></textarea></div>
           <button class="btn small" id="eAdd">Add example</button>
-          <ul class="items">${t.examples.map((e, i) => `<li><span><b>${esc(e.q)}</b>${esc(e.a)}</span><button data-del="examples:${i}" title="Remove">×</button></li>`).join("")}</ul>
+          <ul class="items">${t.examples.map((e, i) => `<li><span class="no-tr"><b>${esc(e.q)}</b>${esc(e.a)}</span><button data-del="examples:${i}" title="Remove">×</button></li>`).join("")}</ul>
         </div>
         <div class="panel">
           <h3>${g(c, "Lines for a feeling, topic, or about him")}</h3>
@@ -724,7 +788,7 @@
             <textarea id="lT" placeholder="${g(c, "A line in his voice.")}"></textarea>
           </div>
           <button class="btn small" id="lAdd">Add line</button>
-          <ul class="items">${Object.entries(t.lines).flatMap(([m, arr]) => arr.map((l, i) => `<li><span><b>${esc(E.MOOD_LABELS[m] || (m.startsWith("topic:") ? "About " + E.TOPIC_LABELS[m.slice(6)] : m.startsWith("about:") ? g(c, "His " + E.ABOUT_LABELS[m.slice(6)]) : m.startsWith("opinion:") ? "On " + ((C.find((x) => x.id === m.slice(8)) || {}).name || m) : m))}</b>${esc(l)}</span><button data-del="lines:${m}:${i}" title="Remove">×</button></li>`)).join("")}</ul>
+          <ul class="items">${Object.entries(t.lines).flatMap(([m, arr]) => arr.map((l, i) => `<li><span><b>${esc(E.MOOD_LABELS[m] || (m.startsWith("topic:") ? "About " + E.TOPIC_LABELS[m.slice(6)] : m.startsWith("about:") ? g(c, "His " + E.ABOUT_LABELS[m.slice(6)]) : m.startsWith("opinion:") ? "On " + ((C.find((x) => x.id === m.slice(8)) || {}).name || m) : m))}</b><span class="no-tr">${esc(l)}</span></span><button data-del="lines:${m}:${i}" title="Remove">×</button></li>`)).join("")}</ul>
         </div>
       </div>`;
     const save = () => { E.saveTraining(c.id, t); viewForge(c.id); };
@@ -732,7 +796,7 @@
     document.getElementById("bAdd").onclick = () => { const v = document.getElementById("bIn").value.trim(); if (v) { t.beliefs.push(v); save(); } };
     document.getElementById("eAdd").onclick = () => {
       const q = document.getElementById("eQ").value.trim(), a = document.getElementById("eA").value.trim();
-      if (q && a) { t.examples.push({ q, a }); save(); } else toast("Write both the question and his answer.");
+      if (q && a) { t.examples.push({ q, a }); save(); } else toast(T("Write both the question and his answer."));
     };
     document.getElementById("lAdd").onclick = () => {
       const m = document.getElementById("lM").value, v = document.getElementById("lT").value.trim();
@@ -752,8 +816,8 @@
     };
     document.getElementById("imp").onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
-      try { E.importAll(JSON.parse(await f.text())); toast("Training imported."); viewForge(c.id); }
-      catch (err) { toast("That file isn't valid training JSON."); }
+      try { E.importAll(JSON.parse(await f.text())); toast(T("Training imported.")); viewForge(c.id); }
+      catch (err) { toast(T("That file isn't valid training JSON.")); }
     };
   }
 
@@ -778,7 +842,7 @@
       return `<div class="panel camps"><div class="label">Campaigns · 14 days with one of them</div>
         <p class="help">A campaign gives you one task a day for fourteen days, chosen by its leader. Each day's task becomes your oath, and the leader judges you.</p>
         <div class="camp-list">${CAMPS.map((k) => { const c = byId(k.leader); const done = hist.filter((h) => h.id === k.id);
-          return `<div class="camp" style="--c:${c.color}"><div class="kind">${esc(k.kind)} · led by ${esc(c.name)}</div><h4>${esc(k.title)}</h4><p>${esc(k.about)}</p>
+          return `<div class="camp" style="--c:${c.color}"><div class="kind">${esc(k.kind)} · led by ${esc(c.name)}</div><h4 class="no-tr">${esc(k.title)}</h4><p class="no-tr">${esc(k.about)}</p>
           ${done.length ? `<div class="camp-done">Completed ${done.length}× · best ${Math.max(...done.map((h) => h.kept))}/14 kept</div>` : ""}
           <a class="btn small" href="#/campaign/${k.id}">See the plan & rules</a></div>`; }).join("")}</div></div>`;
     }
@@ -795,7 +859,7 @@
     const boxes = k.days.map((d, i) => { const r = a.done[i]; return `<span class="${r ? r.status : i === n - 1 ? "now" : ""}" title="Day ${i + 1}: ${esc(d.task)}">${r ? (r.status === "kept" ? "✓" : "✗") : i + 1}</span>`; }).join("");
     return `<div class="panel camp-active" style="--c:${c.color}">
       <div class="label">${esc(k.title)} · day ${Math.min(n, 14)} of 14 · led by ${esc(c.name)}</div>
-      ${a.focus ? `<p class="help">Your focus: <b>${esc(a.focus)}</b></p>` : ""}
+      ${a.focus ? `<p class="help">Your focus: <b class="no-tr">${esc(a.focus)}</b></p>` : ""}
       <div class="days">${boxes}</div>${body}
       <div class="row" style="margin-top:10px"><a class="btn ghost small" href="#/campaign/${k.id}">Plan & rules</a><button class="btn ghost small" id="campQuit">Abandon campaign</button></div></div>`;
   }
@@ -809,7 +873,7 @@
       viewOath();
     };
     const q = document.getElementById("campQuit");
-    if (q) q.onclick = () => { if (confirm("Abandon this campaign? Your progress in it will be lost.")) { localStorage.removeItem(CKEY_CAMP); viewOath(); } };
+    if (q) q.onclick = () => { if (confirm(T("Abandon this campaign? Your progress in it will be lost."))) { localStorage.removeItem(CKEY_CAMP); viewOath(); } };
   }
   // Called when an oath is judged: a campaign day is recorded; after day 14 the leader gives his verdict.
   function campaignJudged(o, status) {
@@ -841,13 +905,13 @@
       </div>
       <div class="journal-list">${list.map((e, i) => { const c = byId(e.who) || C[0]; return `
         <div class="entry" style="--c:${c.color}">
-          <div class="entry-head"><span>${esc(new Date(e.at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</span><button data-jdel="${i}" title="Delete this entry">×</button></div>
+          <div class="entry-head"><span>${esc(new Date(e.at).toLocaleString(LOC(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</span><button data-jdel="${i}" title="Delete this entry">×</button></div>
           <div class="entry-text">${esc(e.text)}</div>
           <div class="msg char"><span class="who">${esc(c.name)}${listen(c)}</span><span class="body">${esc(e.reply)}</span></div>
         </div>`; }).join("") || `<div class="note">No entries yet. Write your first one above.</div>`}</div>`;
     const jt = document.getElementById("jText");
     document.getElementById("jWrite").onclick = () => {
-      const text = jt.value.trim(); if (!text) return toast("Write something first.");
+      const text = jt.value.trim(); if (!text) return toast(T("Write something first."));
       const c = byId(document.getElementById("jWho").value);
       let reply;
       if (E.isCrisis(text)) reply = E.crisisMessage(text);
@@ -862,11 +926,11 @@
       viewJournal();
     };
     app.querySelectorAll("[data-jdel]").forEach((b) => b.onclick = () => {
-      if (!confirm("Delete this journal entry? This can't be undone.")) return;
+      if (!confirm(T("Delete this journal entry? This can't be undone."))) return;
       const all = load(JKEY, []); all.splice(+b.dataset.jdel, 1); store(JKEY, all); viewJournal();
     });
     const dl = document.getElementById("jDl");
-    if (dl) dl.onclick = () => download(`iron-council-journal-${dayKey()}.txt`, "The Iron Council — Journal\n\n" + load(JKEY, []).slice().reverse().map((e) => `${new Date(e.at).toLocaleString()}\n${e.text}\n\n${(byId(e.who) || {}).name}: ${e.reply}\n`).join("\n----------------\n\n"));
+    if (dl) dl.onclick = () => download(`iron-council-journal-${dayKey()}.txt`, "The Iron Council — " + T("Journal") + "\n\n" + load(JKEY, []).slice().reverse().map((e) => `${new Date(e.at).toLocaleString(LOC())}\n${e.text}\n\n${(byId(e.who) || {}).name}: ${e.reply}\n`).join("\n----------------\n\n"));
   }
 
   // ---------- a campaign's plan & rules ----------
@@ -880,19 +944,19 @@
         <a class="btn ghost small" href="#/oath">← Oath</a>
         <div class="camp-head">
           <div class="sigil big" style="--c:${c.color}">${window.emblem(c)}</div>
-          <div><div class="kind">${esc(k.kind)} · 14 days · led by ${esc(c.name)}</div><h2 class="section-title">${esc(k.title)}</h2><p class="sub">${esc(k.about)}</p></div>
+          <div><div class="kind">${esc(k.kind)} · 14 days · led by ${esc(c.name)}</div><h2 class="section-title no-tr">${esc(k.title)}</h2><p class="sub no-tr">${esc(k.about)}</p></div>
         </div>
         <div class="msg char"><span class="who">${esc(c.name)}${listen(c)}</span><span class="body">${esc(k.start)}</span></div>
         <div class="panel"><div class="label">How a campaign works</div><ol class="rules">${CAMP_RULES.map((r) => `<li>${r}</li>`).join("")}</ol></div>
-        <div class="panel"><div class="label">${esc(E.shortName(c))}'s rules for this campaign</div><ul class="rules">${(k.rules || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>
-        ${k.focusQ ? `<div class="panel"><div class="label">Your focus</div><p class="help">${esc(k.focusQ)} The plan below fills it in for you.</p>
-          <div class="field"><input id="focus" maxlength="80" placeholder="${esc(k.focusHint || "")}" value="${esc(focus)}"></div>${mine ? `<button class="btn ghost small" id="focusSave">Save focus</button>` : ""}</div>` : ""}
+        <div class="panel"><div class="label">${esc(E.shortName(c))}'s rules for this campaign</div><ul class="rules no-tr">${(k.rules || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>
+        ${k.focusQ ? `<div class="panel"><div class="label">Your focus</div><p class="help"><span class="no-tr">${esc(k.focusQ)}</span> <span>The plan below fills it in for you.</span></p>
+          <div class="field"><input id="focus" class="no-tr" maxlength="80" placeholder="${esc(k.focusHint || "")}" value="${esc(focus)}"></div>${mine ? `<button class="btn ghost small" id="focusSave">Save focus</button>` : ""}</div>` : ""}
         ${mine ? (() => { const kept = a.done.filter((d) => d.status === "kept").length, miss = a.done.length - kept; return `<div class="panel camp-progress"><div class="label">Your progress</div>
           <div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax="14" aria-valuenow="${a.done.length}" aria-label="Campaign days finished"><i style="width:${Math.round(a.done.length / 14 * 100)}%"></i></div>
           <p class="help">Day ${Math.min(a.done.length + 1, 14)} of 14 · ${kept} kept · ${miss} missed · ${14 - a.done.length} to go. ${kept + miss ? `You need ${Math.max(0, 12 - kept)} more kept for the highest verdict.` : ""}</p></div>`; })() : ""}
         <div class="panel"><div class="label">The plan · day by day</div><ol class="plan" id="plan"></ol></div>
         <div class="panel"><div class="label">The verdict at the end</div><ul class="rules">
-          <li><b>12–14 kept:</b> ${esc(k.finish.great)}</li><li><b>8–11 kept:</b> ${esc(k.finish.good)}</li><li><b>Fewer:</b> ${esc(k.finish.poor)}</li></ul></div>
+          <li><b>12–14 kept:</b> <span class="no-tr">${esc(k.finish.great)}</span></li><li><b>8–11 kept:</b> <span class="no-tr">${esc(k.finish.good)}</span></li><li><b>Fewer:</b> <span class="no-tr">${esc(k.finish.poor)}</span></li></ul></div>
         ${hist.length ? `<div class="panel"><div class="label">Past runs</div><ul class="rules">${hist.slice().reverse().map((h) => `<li>${esc(h.finished || "")}: ${h.kept}/14 kept</li>`).join("")}</ul><p class="camp-done">Completed ${hist.length}× · best ${Math.max(...hist.map((h) => h.kept))}/14 kept</p></div>` : ""}
         <div class="row camp-go">${mine ? `<a class="btn" href="#/oath">Go to today's task</a>`
           : other ? `<p class="help">You are already in <b>${esc(other.title)}</b>. Finish or abandon it on the Oath page to begin this one.</p>`
@@ -910,7 +974,7 @@
     plan();
     if (fi) fi.oninput = plan;
     const fsave = document.getElementById("focusSave");
-    if (fsave) fsave.onclick = () => { if (crisisGuard(fi.value)) return; const cur = activeCampaign(); cur.focus = fi.value.trim(); store(CKEY_CAMP, cur); toast("Focus saved."); };
+    if (fsave) fsave.onclick = () => { if (crisisGuard(fi.value)) return; const cur = activeCampaign(); cur.focus = fi.value.trim(); store(CKEY_CAMP, cur); toast(T("Focus saved.")); };
     const b = document.getElementById("begin");
     if (b) b.onclick = () => {
       const f = fi ? fi.value.trim() : "";
@@ -966,11 +1030,11 @@
         <div class="field"><input id="pName" maxlength="30" placeholder="Your name" value="${esc(p.name)}"><input id="pGoal" maxlength="120" placeholder="Your goal — e.g. pass the university exam" value="${esc(p.goal)}"></div>
         <div class="row"><button class="btn small" id="pSave">Save</button><button class="btn ghost small" id="pForget">Forget me</button></div>
       </div>
-      ${list.length ? `<div class="panel"><div class="label">Past oaths</div><ul class="items">${list.slice().reverse().slice(0, 60).map((o) => `<li><span><b>${esc(prettyDay(o.date))} · ${esc((byId(o.id) || {}).name || "")} · ${o.status === "kept" ? "kept ✓" : o.status === "broken" ? "broken ✗" : "waiting"}</b>${esc(o.text)}</span></li>`).join("")}</ul></div>` : ""}`;
+      ${list.length ? `<div class="panel"><div class="label">Past oaths</div><ul class="items">${list.slice().reverse().slice(0, 60).map((o) => `<li><span><b>${esc(prettyDay(o.date))} · ${esc((byId(o.id) || {}).name || "")} · ${o.status === "kept" ? "kept ✓" : o.status === "broken" ? "broken ✗" : "waiting"}</b><span class="no-tr">${esc(o.text)}</span></span></li>`).join("")}</ul></div>` : ""}`;
 
     const sw = document.getElementById("swear");
     if (sw) sw.onclick = () => {
-      const text = document.getElementById("oText").value.trim(); if (!text) return toast("Name the task first.");
+      const text = document.getElementById("oText").value.trim(); if (!text) return toast(T("Name the task first."));
       if (crisisGuard(text)) return;
       const c = byId(document.getElementById("oWho").value);
       const reply = E.say(c, "oathTake", { oath: text });
@@ -993,8 +1057,8 @@
       if (date !== dayKey() || finale) document.getElementById("verdict").innerHTML = `<div class="panel" style="--c:${c.color}">${date !== dayKey() ? say(c, o.verdict) : ""}${finale ? say(c, finale) : ""}</div>`;
     });
     wireCampaign();
-    document.getElementById("pSave").onclick = () => { if (crisisGuard(document.getElementById("pName").value, document.getElementById("pGoal").value)) return; saveProfile({ name: document.getElementById("pName").value.trim(), goal: document.getElementById("pGoal").value.trim() }); toast("They will remember."); };
-    document.getElementById("pForget").onclick = () => { saveProfile({ name: "", goal: "" }); viewOath(); toast("Forgotten."); };
+    document.getElementById("pSave").onclick = () => { if (crisisGuard(document.getElementById("pName").value, document.getElementById("pGoal").value)) return; saveProfile({ name: document.getElementById("pName").value.trim(), goal: document.getElementById("pGoal").value.trim() }); toast(T("They will remember.")); };
+    document.getElementById("pForget").onclick = () => { saveProfile({ name: "", goal: "" }); viewOath(); toast(T("Forgotten.")); };
   }
 
   // ---------- saved conversations ----------
@@ -1006,7 +1070,7 @@
       const c0 = byId(s.ids[0]) || C[0];
       app.innerHTML = `
         <h2 class="section-title">${s.kind === "council" ? "Council" : "Conversation"} with ${esc(names(s))}</h2>
-        <p class="sub">${esc(new Date(s.date).toLocaleString())} · ${s.messages.length} messages</p>
+        <p class="sub">${esc(new Date(s.date).toLocaleString(LOC()))} · ${s.messages.length} messages</p>
         <div class="forge-head"><a class="btn ghost small" href="#/saved">← All saved</a><span style="flex:1"></span>
           ${s.kind === "chat" ? `<button class="btn ghost small" id="resume">Continue this conversation</button>` : ""}
           <button class="btn ghost small" id="dl">Download</button><button class="btn ghost small" id="del">Delete</button></div>
@@ -1015,7 +1079,7 @@
           return m.who === "You" ? `<div class="msg user">${esc(m.text)}</div>` : `<div class="msg char" style="--c:${c ? c.color : c0.color}"><span class="who">${esc(m.who)}${listen(c)}</span><span class="body">${esc(m.text)}</span></div>`;
         }).join("")}</div></section>`;
       document.getElementById("dl").onclick = () => download(fileName(s), asText(s));
-      document.getElementById("del").onclick = () => { if (!confirm("Delete this saved conversation? This can't be undone.")) return; store(SKEY, savedList().filter((x) => x.sid !== sid)); location.hash = "#/saved"; };
+      document.getElementById("del").onclick = () => { if (!confirm(T("Delete this saved conversation? This can't be undone."))) return; store(SKEY, savedList().filter((x) => x.sid !== sid)); location.hash = "#/saved"; };
       const rs = document.getElementById("resume");
       if (rs) rs.onclick = () => {
         const id = s.ids[0], c = byId(id);
@@ -1031,7 +1095,7 @@
       <h2 class="section-title">Saved</h2>
       <p class="sub">Conversations and councils you chose to keep. Stored in this browser — download the ones that matter.</p>
       ${list.length ? `<ul class="saved">${list.map((s) => { const c = byId(s.ids[0]) || C[0]; return `<li style="--c:${c.color}">
-        <a href="#/saved/${s.sid}"><b>${esc(s.title)}</b><span>${s.kind === "council" ? "Council · " : ""}${esc(names(s))} · ${esc(new Date(s.date).toLocaleDateString())} · ${s.messages.length} messages</span></a>
+        <a href="#/saved/${s.sid}"><b>${esc(s.title)}</b><span>${s.kind === "council" ? "Council · " : ""}${esc(names(s))} · ${esc(new Date(s.date).toLocaleDateString(LOC()))} · ${s.messages.length} messages</span></a>
         <button class="btn ghost small" data-dl="${s.sid}">Download</button></li>`; }).join("")}</ul>`
         : `<div class="note">Nothing saved yet. In any chat or council, press <b>Save conversation</b>.</div>`}
       <div class="panel backup">
@@ -1046,7 +1110,7 @@
     // Messages you marked "Misread me": they already work your way here; the file lets the engine learn them for everyone.
     const mis = () => {
       const list = E.misreads(), el = document.getElementById("misPanel");
-      const lbl = (r) => [r.mood && r.mood !== "general" ? E.MOOD_LABELS[r.mood] : "no feeling", r.topic ? E.TOPIC_LABELS[r.topic] : "no topic"].join(" · ");
+      const lbl = (r) => [r.mood && r.mood !== "general" ? moodLabel(r.mood) : T("no feeling"), r.topic ? T(E.TOPIC_LABELS[r.topic]) : T("no topic")].join(" · ");
       el.innerHTML = `<div class="label">Misread messages · ${list.length}</div>
         <p class="help">When a member misreads you, press <b>✎ Misread me</b> under the answer and say what you meant. From then on, that message (and ones worded almost the same) is read your way in this browser. Download the list to send it in, so the engine learns it for everyone.</p>
         ${list.length ? `<ul class="mislist">${list.slice(-8).reverse().map((f) => `<li><q>${esc(f.q)}</q><span>read as ${esc(lbl(f.got || {}))} → <b>${esc(lbl(f.want || {}))}</b></span></li>`).join("")}</ul>
@@ -1057,7 +1121,7 @@
         a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: "iron-council", kind: "misreads", made: new Date().toISOString(), misreads: list }, null, 1)], { type: "application/json" }));
         a.download = `iron-council-misreads-${dayKey()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
       };
-      document.getElementById("misClr").onclick = () => { if (!confirm("Clear your corrections? Those messages will be read the default way again.")) return; E.clearMisreads(); mis(); };
+      document.getElementById("misClr").onclick = () => { if (!confirm(T("Clear your corrections? Those messages will be read the default way again."))) return; E.clearMisreads(); mis(); };
     };
     mis();
     document.getElementById("bk").onclick = () => {
@@ -1065,7 +1129,7 @@
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
       a.download = `iron-council-backup-${dayKey()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-      toast("Backup downloaded.");
+      toast(T("Backup downloaded."));
     };
     document.getElementById("rs").onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
@@ -1075,7 +1139,7 @@
         const n = restoreBackup(data);
         for (const k of Object.keys(state.chats)) delete state.chats[k];
         toast(`Restored and merged ${n} item${n === 1 ? "" : "s"}.`); viewSaved();
-      } catch (err) { toast("That file isn't an Iron Council backup."); }
+      } catch (err) { toast(T("That file isn't an Iron Council backup.")); }
     };
     app.querySelectorAll("[data-dl]").forEach((b) => b.onclick = () => { const s = list.find((x) => x.sid === b.dataset.dl); download(fileName(s), asText(s)); });
   }
@@ -1095,7 +1159,7 @@
     const { y, m } = moodView, data = moodsByDay(), os = oaths(), journal = load(JKEY, []);
     const oathOn = (d) => os.find((o) => o.date === d);
     const first = new Date(y, m, 1), days = new Date(y, m + 1, 0).getDate(), lead = (first.getDay() + 6) % 7; // Monday first
-    const monthName = first.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+    const monthName = first.toLocaleDateString(isTR() ? "tr-TR" : "en-GB", { month: "long", year: "numeric" });
     const dominant = (mo) => { const e = Object.entries(mo || {}).sort((a, b) => b[1] - a[1]); return e.length ? e[0][0] : null; };
     let cells = "";
     for (let i = 0; i < lead; i++) cells += '<span class="mc empty"></span>';
@@ -1144,6 +1208,8 @@
       <h2 class="section-title">Settings</h2>
       <p class="sub">Everything here is saved only on this device.</p>
       <div class="panel set-list">
+        <label class="set-row" for="sUi"><span><b>Interface language</b><small>Buttons, labels and pages. Automatic follows your device.</small></span>
+          <select id="sUi">${opt("", "Automatic", st.ui)}${opt("en", "English", st.ui)}${opt("tr", "Türkçe", st.ui)}</select></label>
         <label class="set-row" for="sTone"><span><b>Default tone</b><small>How hard they are on you, unless you set a member's tone in his own chat.</small></span>
           <select id="sTone">${opt("", "Normal", st.tone)}${opt("gentle", "Gentle", st.tone)}${opt("hard", "Hard", st.tone)}</select></label>
         <label class="set-row" for="sSize"><span><b>Text size</b><small>Makes everything on the site bigger or smaller.</small></span>
@@ -1163,6 +1229,7 @@
         <p class="help">${esc(backupSummary())} Deleting removes all chats, oaths, bonds, moods, journal, saved items, Forge training, Misread-me fixes and these settings from this browser. Download a backup first (Saved page) if you may want them back.</p>
         <button class="btn ghost" id="sWipe">Delete everything</button></div>`;
     const save = (k, v) => { const o = settings(); if (v) o[k] = v; else delete o[k]; store(SETKEY, o); applySettings(); };
+    document.getElementById("sUi").onchange = (e) => { const o = settings(); if (e.target.value) o.ui = e.target.value; else delete o.ui; store(SETKEY, o); location.reload(); };
     document.getElementById("sTone").onchange = (e) => save("tone", e.target.value);
     document.getElementById("sSize").onchange = (e) => save("size", e.target.value);
     document.getElementById("sCalm").onchange = (e) => save("calm", e.target.checked);
@@ -1175,7 +1242,7 @@
           let p = Notification.permission;
           if (p !== "granted") { try { p = await Notification.requestPermission(); } catch { p = "denied"; } }
           if (p !== "granted") { e.target.checked = false; delete o.remind; store(SETKEY, o); toast(p === "denied" ? "Notifications are blocked for this site. Allow them in your browser's site settings first." : "No permission was given, so no reminder is set."); }
-          else { o.remind = true; store(SETKEY, o); toast("Reminder on."); }
+          else { o.remind = true; store(SETKEY, o); toast(T("Reminder on.")); }
         } else { delete o.remind; store(SETKEY, o); }
         document.getElementById("sRemindHelp").textContent = remindHelp();
         syncReminder();
@@ -1184,11 +1251,11 @@
     }
     const sRate = document.getElementById("sRate"); if (sRate) sRate.onchange = (e) => { const o = settings(); if (e.target.value) o.speechRate = +e.target.value; else delete o.speechRate; store(SETKEY, o); };
     document.getElementById("sWipe").onclick = () => {
-      if (!confirm("Delete ALL your data on this device? This cannot be undone.")) return;
-      if (!confirm("Really delete everything: chats, oaths, journal, saved items, training?")) return;
+      if (!confirm(T("Delete ALL your data on this device? This cannot be undone."))) return;
+      if (!confirm(T("Really delete everything: chats, oaths, journal, saved items, training?"))) return;
       for (const k of Object.keys(localStorage)) if (k.startsWith("ironcouncil.")) localStorage.removeItem(k);
       for (const id of Object.keys(state.chats)) delete state.chats[id];
-      applySettings(); toast("Everything was deleted."); location.hash = "#/"; route();
+      applySettings(); toast(T("Everything was deleted.")); location.hash = "#/"; route();
     };
   }
 
@@ -1259,7 +1326,7 @@
       const hit = (t) => fold(t).includes(q);
       // saved conversations
       const sv = [];
-      for (const sItem of savedList()) for (const m of sItem.messages) if (hit(m.text)) { sv.push({ href: "#/saved/" + sItem.sid, head: `${esc(sItem.title)} · ${esc(new Date(sItem.date).toLocaleDateString())}`, who: m.who, text: m.text }); }
+      for (const sItem of savedList()) for (const m of sItem.messages) if (hit(m.text)) { sv.push({ href: "#/saved/" + sItem.sid, head: `<span class="no-tr">${esc(sItem.title)}</span> · ${esc(new Date(sItem.date).toLocaleDateString(LOC()))}`, who: m.who, text: m.text }); }
       groups.push(["Saved", sv]);
       // current chats
       const ch = [];
@@ -1268,7 +1335,7 @@
       // journal
       const jr = [];
       for (const e of load(JKEY, [])) {
-        const c = byId(e.who) || C[0], when = esc(new Date(e.at).toLocaleDateString());
+        const c = byId(e.who) || C[0], when = esc(new Date(e.at).toLocaleDateString(LOC()));
         if (hit(e.text)) jr.push({ href: "#/journal", head: `Journal · ${when}`, who: "You", text: e.text });
         if (hit(e.reply)) jr.push({ href: "#/journal", head: `Journal · ${when}`, who: c.name, text: e.reply });
       }
@@ -1293,7 +1360,7 @@
     return { from: days[6], to: days[0], feel, top, activeDays: days.filter((k) => md[k]).length, kept: os.filter((o) => o.status === "kept").length, broken: os.filter((o) => o.status === "broken").length, pending: os.filter((o) => o.status === "pending").length, journal: j.length, streak: streak() };
   }
   function weeklyReply(c, st) {
-    const lang = forcedLang(), opts = { tone: toneFor(c.id), lang, bond: bondLevel(bond(c.id).score) };
+    const lang = langFor(""), opts = { tone: toneFor(c.id), lang, bond: bondLevel(bond(c.id).score) };
     const parts = [];
     const name = profile().name;
     parts.push(name ? `${name}.` : "");
@@ -1308,13 +1375,13 @@
   function viewWeekly() {
     const st = weekStats(), past = load(WKEY, []);
     const who = localStorage.getItem("ironcouncil.weekly.who") || (past[0] || {}).who || "marcus";
-    const lab = (m) => E.MOOD_LABELS[m] || m;
-    const nice = (k) => new Date(k + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    const lab = (m) => (E.MOOD_LABELS[m] ? moodLabel(m) : m);
+    const nice = (k) => new Date(k + "T12:00:00").toLocaleDateString(LOC(), { day: "numeric", month: "short" });
     app.innerHTML = `
       <h2 class="section-title">Weekly review</h2>
       <p class="sub">Once a week, one of them looks back at your last seven days (${esc(nice(st.from))} – ${esc(nice(st.to))}): what you felt, the oaths you kept, what you wrote. All from this device.</p>
       <div class="panel mood-head"><div class="stats"><div><b>${st.kept}</b><span>oaths kept</span></div><div><b>${st.broken}</b><span>broken</span></div><div><b>${st.streak}</b><span>streak</span></div><div><b>${st.journal}</b><span>journal entries</span></div><div><b>${st.activeDays}</b><span>days you spoke</span></div></div>
-        <p class="help">${st.top.length ? "Feelings this week: " + st.top.slice(0, 4).map(([m, n]) => `${esc(lab(m))} ×${n}`).join(" · ") : "No feelings recorded in the last seven days."}${st.pending ? ` ${st.pending} oath${st.pending === 1 ? " is" : "s are"} still unjudged.` : ""}</p></div>
+        <p class="help"><span>${st.top.length ? "Feelings this week: " + st.top.slice(0, 4).map(([m, n]) => `${esc(lab(m))} ×${n}`).join(" · ") : "No feelings recorded in the last seven days."}</span>${st.pending ? ` <span>${st.pending} oath${st.pending === 1 ? " is" : "s are"} still unjudged.</span>` : ""}</p></div>
       <div class="panel"><div class="field"><select id="wWho" aria-label="Who looks back at your week">${C.map((c) => `<option value="${c.id}" ${c.id === who ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
         <div class="row"><button class="btn" id="wGo">Look back at my week</button></div></div>
       <div class="journal-list">${past.map((e) => { const c = byId(e.who) || C[0]; return `<div class="entry" style="--c:${c.color}">
@@ -1333,6 +1400,7 @@
   // ---------- how it works ----------
   function viewAbout() {
     const qs = C.flatMap((c) => c.quotes || []), srcd = qs.filter((q) => q.status === "sourced").length, attr = qs.length - srcd;
+    if (isTR() && UI.about) { app.innerHTML = UI.about(C.length, srcd, attr); return; }
     app.innerHTML = `
       <h2 class="section-title">How it works</h2>
       <p class="sub">A short, honest explanation of what this site is and is not.</p>
@@ -1375,7 +1443,7 @@
     // Screen readers: say which page this is, and start reading from the top of it (not on the first load).
     const h2 = app.querySelector("h2");
     const pageName = h[0] === "c" ? (byId(h[1]) || {}).name : h2 && h2.textContent;
-    document.title = pageName ? pageName + " · The Iron Council" : "The Iron Council";
+    document.title = pageName ? T(pageName) + " · " + T("The Iron Council") : T("The Iron Council");
     if (routed) app.focus({ preventScroll: true });
     routed = true;
   }
@@ -1388,5 +1456,6 @@
   const labelFields = () => app.querySelectorAll("input:not([aria-label]), textarea:not([aria-label])").forEach((el) => { if (el.placeholder && !(el.labels && el.labels.length)) el.setAttribute("aria-label", el.placeholder); });
   new MutationObserver(labelFields).observe(app, { childList: true, subtree: true });
   window.addEventListener("hashchange", route);
+  applyUiLang();
   route();
 })();
